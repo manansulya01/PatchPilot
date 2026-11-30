@@ -27,7 +27,7 @@ def test_scans_python_and_node_manifests_without_running_code(tmp_path):
 
     assert report["scan_mode"] == "read-only-manifest-inventory"
     assert set(report["languages"]) == {"Python", "TypeScript"}
-    assert report["dependency_count"] == 5
+    assert report["dependency_count"] == 6
     assert "requirements.txt" in report["manifests"]
     assert "pyproject.toml" in report["manifests"]
     assert "package.json" in report["manifests"]
