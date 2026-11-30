@@ -19,7 +19,7 @@ The existing app is a useful prototype for the evidence-first report experience.
 
 - [x] Preserve the existing PatchPilot repository and its evidence-first philosophy.
 - [x] Define the autonomous maintenance product direction.
-- [ ] Update the public README and positioning to distinguish current MVP from planned platform.
+- [x] Update the public README and positioning to distinguish current MVP from planned platform.
 - [ ] Add architecture decision records for repository access, execution isolation, and evidence states.
 
 ## Phase 1 — Repository understanding (read-only)
@@ -29,7 +29,7 @@ Goal: connect a GitHub repository and produce a trustworthy inventory without ex
 - GitHub App or narrowly scoped OAuth installation with least-privilege permissions.
 - Repository selection and connection status.
 - Read repository metadata, default branch, manifests, lockfiles, CI workflows, and test configuration.
-- Parse supported ecosystems: Python first; Node.js second.
+- [x] Add local read-only manifest inventory CLI for Python and Node.js.\n- Parse supported ecosystems: Python first; Node.js second.
 - Produce a repository inventory and maintenance findings.
 - Store installation credentials securely; never expose tokens to the browser or logs.
 - Add tests using fixtures and mocked GitHub responses.
