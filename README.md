@@ -6,7 +6,7 @@
 
 PatchPilot's long-term goal is to keep software repositories healthy: find maintenance problems, explain their impact, propose minimal repairs, run approved checks in an isolated environment, and open reviewable pull requests with clear evidence.
 
-> **Current status: early MVP / product pivot.** The current application is a verification-first debugging workspace. It accepts a manually supplied bug report and source snippet, proposes a diagnosis and patch, performs heuristic preflight checks, and exports an evidence report. Repository connection, automated dependency scanning, patch application, isolated test execution, and pull-request creation are planned capabilities—not implemented features yet.
+> **Current status: early MVP / product pivot.** The current application is a verification-first debugging workspace. It accepts a manually supplied bug report and source snippet, proposes a diagnosis and patch, performs heuristic preflight checks, and exports an evidence report. GitHub repository connection, automated dependency freshness/vulnerability checks, patch application, isolated test execution, and pull-request creation are planned capabilities—not implemented features yet. A first read-only local manifest inventory CLI is now included.
 
 ## Product direction
 
@@ -62,7 +62,7 @@ py -m venv .venv
 
 Open http://127.0.0.1:8000.
 
-## Demo deployment
+## Read-only local repository inventory\n\nThe first repository-intelligence feature scans a local project directory without importing or executing project code. It inventories supported manifests, declared Python/npm dependencies, test configuration, and GitHub Actions workflow files. Generated folders such as `.git`, `node_modules`, and virtual environments are skipped. The scan is bounded by file-count and file-size limits.\n\n```powershell\n.\\.venv\\Scripts\\python.exe scripts/scan_repository.py C:\\path\\to\\your\\repository\n```\n\nTo save the JSON report:\n\n```powershell\n.\\.venv\\Scripts\\python.exe scripts/scan_repository.py C:\\path\\to\\your\\repository --output patchpilot-inventory.json\n```\n\nThis is an inventory only: it does not run tests, inspect package registries, identify vulnerabilities, or prove repository health.\n\n## Demo deployment
 
 A Docker-based Render blueprint is included in `render.yaml`. Import this repository in Render and create the service from the blueprint. It deploys in demo-only mode and disables live inference and public changes to model credentials.
 
