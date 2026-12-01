@@ -221,7 +221,7 @@ def _demo_result(req: BugRequest) -> dict:
         )
         patch = (
             "# Demo mode does not generate a source-specific patch.\n"
-            "# Connect a live Nemotron model for an actual code analysis.\n"
+            "# Connect a compatible model endpoint for an actual code analysis.\n"
         )
         test = (
             "def test_reported_bug_regression():\n"
