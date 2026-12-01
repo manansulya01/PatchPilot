@@ -69,3 +69,51 @@ def test_rejects_non_directory_path(tmp_path):
 def test_rejects_invalid_limits(tmp_path):
     with pytest.raises(ValueError, match="positive"):
         scan_repository(tmp_path, max_files=0)
+
+
+
+def test_reads_resolved_versions_from_supported_lockfiles(tmp_path):
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 3,
+        "packages": {
+            "": {"name": "sample"},
+            "node_modules/lodash": {"version": "4.17.21"},
+            "node_modules/@types/node": {"version": "22.10.2"},
+            "node_modules/tool/node_modules/debug": {"version": "4.4.0"},
+        },
+    }), encoding="utf-8")
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n'
+        '[[package]]\nname = "fastapi"\nversion = "0.115.6"\n'
+        '[[package]]\nname = "pydantic"\nversion = "2.10.3"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "poetry.lock").write_text(
+        '[[package]]\nname = "httpx"\nversion = "0.28.1"\n',
+        encoding="utf-8",
+    )
+
+    report = scan_repository(tmp_path)
+
+    assert set(report["lockfiles"]) == {"package-lock.json", "uv.lock", "poetry.lock"}
+    assert report["resolved_dependency_count"] == 5
+    resolved = {
+        (item["ecosystem"], item["name"], item["resolved_version"])
+        for item in report["resolved_dependencies"]
+    }
+    assert ("npm", "lodash", "4.17.21") in resolved
+    assert ("npm", "@types/node", "22.10.2") in resolved
+    assert ("npm", "debug", "4.4.0") in resolved
+    assert ("python", "fastapi", "0.115.6") in resolved
+    assert ("python", "httpx", "0.28.1") in resolved
+
+
+def test_malformed_lockfiles_are_reported_but_not_interpreted(tmp_path):
+    (tmp_path / "package-lock.json").write_text("{not valid json", encoding="utf-8")
+    (tmp_path / "uv.lock").write_text("[[package]\nname = ", encoding="utf-8")
+
+    report = scan_repository(tmp_path)
+
+    assert report["lockfiles"] == ["package-lock.json", "uv.lock"]
+    assert report["resolved_dependency_count"] == 0
+    assert report["resolved_dependencies"] == []
