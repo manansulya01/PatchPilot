@@ -9,7 +9,7 @@ def setup_function():
     with _config_lock:
         _config["api_key"] = ""
         _config["model"] = ""
-        _config["base_url"] = "https://api.tokenfactory.nebius.com/v1"
+        _config["base_url"] = "https://api.example.ai/v1"
 
 
 def test_health():
@@ -63,7 +63,7 @@ def test_live_mode_requires_configuration():
 def test_config_never_returns_api_key():
     response = client.post("/api/config", json={
         "api_key": "secret-example",
-        "base_url": "https://api.tokenfactory.nebius.com/v1",
+        "base_url": "https://api.example.ai/v1",
         "model": "example/model",
     })
     assert response.status_code == 200
@@ -86,8 +86,8 @@ def test_connection_test_reports_success_without_key_leak(monkeypatch):
 
     with _config_lock:
         _config["api_key"] = "test-secret"
-        _config["model"] = "nvidia/Nemotron-3_5-Lightning"
-        _config["base_url"] = "https://api.tokenfactory.nebius.com/v1"
+        _config["model"] = "example-model"
+        _config["base_url"] = "https://api.example.ai/v1"
 
     class FakeOpenAI:
         def __init__(self, **kwargs):
@@ -105,7 +105,7 @@ def test_connection_test_reports_success_without_key_leak(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert data["ok"] is True
-    assert data["model"] == "nvidia/Nemotron-3_5-Lightning"
+    assert data["model"] == "example-model"
     assert data["response_preview"] == "PATCHPILOT_CONNECTION_OK"
     assert "test-secret" not in response.text
 
@@ -130,8 +130,8 @@ def test_live_analysis_runs_two_passes_and_reports_provenance(monkeypatch):
 
     with _config_lock:
         _config["api_key"] = "test-secret"
-        _config["model"] = "nvidia/Nemotron-3_5-Lightning"
-        _config["base_url"] = "https://api.tokenfactory.nebius.com/v1"
+        _config["model"] = "example-model"
+        _config["base_url"] = "https://api.example.ai/v1"
 
     responses = [
         {
@@ -187,7 +187,7 @@ def test_live_analysis_disabled_even_if_server_key_is_configured(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_LIVE_INFERENCE", "false")
     with _config_lock:
         _config["api_key"] = "test-secret"
-        _config["model"] = "nvidia/Nemotron-3_5-Lightning"
+        _config["model"] = "example-model"
     response = client.post("/api/analyze", json={
         "description": "A sufficiently detailed bug report.",
         "code": "print('hello')",
@@ -202,7 +202,7 @@ def test_connection_test_disabled_when_live_inference_is_off(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_LIVE_INFERENCE", "false")
     with _config_lock:
         _config["api_key"] = "test-secret"
-        _config["model"] = "nvidia/Nemotron-3_5-Lightning"
+        _config["model"] = "example-model"
     response = client.post("/api/config/test")
     assert response.status_code == 403
 
@@ -222,22 +222,22 @@ def test_rejects_untrusted_https_endpoint_to_protect_api_key():
         "model": "example/model",
     })
     assert response.status_code == 400
-    assert "Nebius endpoint" in response.json()["detail"]
+    assert "HTTPS API endpoint" in response.json()["detail"]
 
 
-def test_rejects_nebius_lookalike_hostname():
+def test_rejects_http_remote_endpoint():
     response = client.post("/api/config", json={
         "api_key": "secret-example",
-        "base_url": "https://api.tokenfactory.nebius.com.attacker.example/v1",
+        "base_url": "http://api.example.ai/v1",
         "model": "example/model",
     })
     assert response.status_code == 400
 
 
-def test_allows_official_nebius_endpoint():
+def test_allows_generic_https_endpoint():
     response = client.post("/api/config", json={
         "api_key": "secret-example",
-        "base_url": "https://api.tokenfactory.nebius.com/v1",
+        "base_url": "https://api.example.ai/v1",
         "model": "example/model",
     })
     assert response.status_code == 200
