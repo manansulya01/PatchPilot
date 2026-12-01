@@ -48,8 +48,8 @@ def _stable_pypi_version(metadata: dict[str, Any]) -> str | None:
             ):
                 continue
             candidates.append(parsed)
-    if candidates:
-        return str(max(candidates))
+    if isinstance(releases, dict):
+        return str(max(candidates)) if candidates else None
     info = metadata.get("info", {})
     fallback = info.get("version") if isinstance(info, dict) else None
     if isinstance(fallback, str):
