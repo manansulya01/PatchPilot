@@ -96,7 +96,7 @@ def test_reads_resolved_versions_from_supported_lockfiles(tmp_path):
     report = scan_repository(tmp_path)
 
     assert set(report["lockfiles"]) == {"package-lock.json", "uv.lock", "poetry.lock"}
-    assert report["resolved_dependency_count"] == 5
+    assert report["resolved_dependency_count"] == 6
     resolved = {
         (item["ecosystem"], item["name"], item["resolved_version"])
         for item in report["resolved_dependencies"]
