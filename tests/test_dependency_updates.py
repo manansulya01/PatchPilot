@@ -111,3 +111,13 @@ def test_pypi_registry_ignores_empty_and_yanked_releases():
     }
 
     assert _stable_pypi_version(metadata) == "4.2.0"
+
+
+
+def test_pypi_does_not_fall_back_when_all_stable_releases_are_unavailable():
+    metadata = {
+        "info": {"version": "5.0.0"},
+        "releases": {"5.0.0": [{"yanked": True}]},
+    }
+
+    assert _stable_pypi_version(metadata) is None
