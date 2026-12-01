@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from dependency_scope import annotate_dependency_scope
+
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__",
     "node_modules", "dist", "build", ".next", ".tox", ".mypy_cache",
@@ -287,6 +289,10 @@ def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes:
         key = (item["ecosystem"], item["name"].lower(), item["declared_version"], item["source"])
         unique_dependencies[key] = item
 
+    annotated_resolved_dependencies = annotate_dependency_scope(
+        resolved_dependencies, list(unique_dependencies.values()), inventory_truncated=truncated
+    )
+
     return {
         "repository": base.name,
         "scanned_at": datetime.now(timezone.utc).isoformat(),
@@ -297,15 +303,15 @@ def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes:
         "manifests": sorted(set(manifests)),
         "lockfiles": sorted(set(lockfiles)),
         "resolved_dependency_count": len(resolved_dependencies),
-        "resolved_dependencies": sorted(resolved_dependencies, key=lambda item: (item["ecosystem"], item["name"].lower(), item["resolved_version"], item["lockfile"])),
+        "resolved_dependencies": sorted(annotated_resolved_dependencies, key=lambda item: (item["ecosystem"], item["name"].lower(), item["resolved_version"], item["lockfile"])),
         "dependency_count": len(unique_dependencies),
         "dependencies": sorted(unique_dependencies.values(), key=lambda item: (item["ecosystem"], item["name"].lower(), item["source"])),
         "test_configuration": sorted(set(test_configs + discovered_tests)),
         "ci_workflows": sorted(set(workflows)),
         "limitations": [
             "This scan reads filenames and selected manifests only; it does not execute repository code.",
-            "Lockfile versions are recorded as resolved versions, but are not compared with package registries or vulnerability databases.",
+            "Lockfile versions are recorded as resolved versions; direct scope is reported only when a supported scanned manifest declares the package. Absence from manifests does not prove transitivity.",
             "It does not prove that discovered test commands are safe or that tests pass.",
-            "Unsupported manifest formats and dependencies declared indirectly may be missed.",
+            "Unsupported manifest formats, workspace declarations, aliases, and dependencies declared indirectly may be missed; unresolved scope remains explicitly unknown.",
         ],
     }
