@@ -117,3 +117,27 @@ def test_malformed_lockfiles_are_reported_but_not_interpreted(tmp_path):
     assert report["lockfiles"] == ["package-lock.json", "uv.lock"]
     assert report["resolved_dependency_count"] == 0
     assert report["resolved_dependencies"] == []
+
+
+
+def test_reads_legacy_npm_lockfile_dependency_tree(tmp_path):
+    (tmp_path / "package-lock.json").write_text(json.dumps({
+        "name": "legacy-app",
+        "lockfileVersion": 1,
+        "dependencies": {
+            "left-pad": {"version": "1.3.0"},
+            "parent": {
+                "version": "2.0.0",
+                "dependencies": {"nested": {"version": "3.1.4"}},
+            },
+        },
+    }), encoding="utf-8")
+
+    report = scan_repository(tmp_path)
+
+    assert report["resolved_dependency_count"] == 3
+    assert {(item["name"], item["resolved_version"]) for item in report["resolved_dependencies"]} == {
+        ("left-pad", "1.3.0"),
+        ("parent", "2.0.0"),
+        ("nested", "3.1.4"),
+    }
