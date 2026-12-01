@@ -7,7 +7,7 @@ This roadmap deliberately separates what exists today from what must be built. D
 The repository currently contains a FastAPI debugging workspace with:
 - Manual bug report and source-snippet input
 - Demo mode with deterministic illustrative output
-- Optional Nebius Token Factory inference using a user-selected model
+- Optional provider-agnostic model inference through an OpenAI-compatible API
 - Optional second-pass model critique
 - Heuristic patch preflight
 - JSON evidence export and SHA-256 fingerprints
