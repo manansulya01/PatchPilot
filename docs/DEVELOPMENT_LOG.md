@@ -31,3 +31,33 @@
   - Workspace members are scanned if present under root via filesystem walk, but external/out-of-root workspace expansion is not performed.
 - Next milestone:
   - Milestone 2 - Maintenance findings engine (structured findings with evidence, dedupe, lifecycle).
+## Milestone 2 - Maintenance findings engine (initial pass)
+
+- Date: 2026-12-01 (local development)
+- Milestone name: Milestone 2 - Maintenance findings engine
+- Implemented features:
+  - Added versioned findings schema (`schema_version` 1.0) with stable deterministic IDs, categories, severity/confidence, evidence, source files, explanation, recommended action, verification status, first/last detected timestamps, and status.
+  - Deterministic findings engine (`findings.engine.build_findings`) consuming repository inventory and optional dependency update/advisory inputs.
+  - Detection for: outdated dependencies (from registry comparison input), invalid/outside-declared constraints, missing lockfiles (evidence-based), malformed lockfiles/manifests, unsupported manifests, incomplete/truncated inventory, missing/broken test configuration signals (low confidence where appropriate), missing GitHub Actions workflow signal (low confidence/info), and basic unsupported runtime constraint signal.
+  - Security advisory integration: normalized advisory input support in engine; OSV opt-in client (`findings.advisories.query_osv_for_resolved_dependencies`) with timeout/size/error handling and tests. No vulnerability finding is created without an advisory match.
+  - CLI: `scripts/scan_repository.py --findings` generates `findings_report`.
+- Files changed:
+  - `findings/__init__.py`, `findings/schema.py`, `findings/engine.py`, `findings/advisories.py`
+  - `scripts/scan_repository.py`
+  - `tests/test_findings_engine.py`, `tests/test_findings_milestone2.py`, `tests/test_advisories.py`
+  - `docs/FINDINGS_SCHEMA.md`, `README.md`, `docs/ROADMAP.md`, `.github/workflows/tests.yml`
+- Tests executed:
+  - `.venv\Scripts\python.exe -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings tests scripts`
+  - `.venv\Scripts\python.exe -m pytest -q`
+- Test results:
+  - 79 passed, 1 warning (Starlette TestClient deprecation warning).
+- Commit SHA:
+  - (to be recorded after commit)
+- CI result:
+  - (to be recorded after push)
+- Known limitations:
+  - Advisory integration currently includes OSV opt-in client and normalized advisory ingestion; GitHub Advisory DB/npm audit/PyPI-specific advisory enrichment not fully integrated yet.
+  - Findings are generated per-scan; persistence/dedup lifecycle across scans is planned for Milestone 4.
+  - Test/CI/runtime detections are conservative and evidence-based; low-confidence signals are labeled accordingly.
+- Next milestone:
+  - Milestone 3 - Repository dashboard and user experience (real backend-backed UI).

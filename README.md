@@ -37,6 +37,7 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Optional, read-only latest-stable version comparisons against the public PyPI and npm registries.
 - Evidence-backed dependency scope classification: `DIRECT`, `TRANSITIVE` (only when lockfile evidence supports it), or `UNKNOWN` when evidence is insufficient; unmatched packages are never falsely labeled transitive.
 - Python direct-dependency constraints are checked where the declared range uses supported PEP 440 syntax; npm ranges are retained as evidence but compatibility is left unknown.
+- Deterministic maintenance findings engine with versioned schema, stable IDs, traceable evidence, and optional OSV advisory lookups (opt-in).
 - Health endpoint and automated API tests.
 
 ## What is not implemented yet
@@ -84,7 +85,13 @@ To opt in to public registry version comparisons:
 .\\.venv\\Scripts\\python.exe scripts\\scan_repository.py "C:\\path\\to\\your\\repository" --check-updates
 ```
 
-The default scan makes no network requests. Use `--max-update-checks 50` to lower the lookup limit (the allowed range is 1–200). Registry timeouts and unknown version formats are reported as `UNKNOWN`, never as `CURRENT`.
+To generate deterministic maintenance findings from the inventory:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts\\scan_repository.py "C:\\path\\to\\your\\repository" --check-updates --findings
+```
+
+The default scan makes no network requests. `--check-updates` performs bounded public registry lookups; findings are deterministic and evidence-backed. Use `--max-update-checks 50` to lower the lookup limit (the allowed range is 1–200). Registry timeouts and unknown version formats are reported as `UNKNOWN`, never as `CURRENT`.
 
 This is an inventory only. Dependency scope is evidence-based: `DIRECT` when a supported manifest or lockfile evidence declares it, `TRANSITIVE` only when lockfile evidence supports it, otherwise `UNKNOWN`. A package absent from scanned manifests is not falsely labeled transitive. It does not install packages, identify vulnerabilities, run tests, or prove repository health. Registry comparisons are informational: a newer version is not a security finding or a guarantee that an update is compatible.
 

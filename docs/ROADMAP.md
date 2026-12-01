@@ -47,12 +47,14 @@ Goal: create actionable, traceable work items.
 
 - [x] Compare resolved package versions with latest stable public PyPI/npm releases (informational only; no install or compatibility claim).
 - [x] Match direct dependencies to supported manifests and evaluate parseable Python PEP 440 constraints.
-- Keep unmatched packages explicitly unclassified; do not infer transitivity from absence.
-- Ingest GitHub Dependabot alerts where permission and API access allow.
-- Explain update impact and classify severity.
-- Deduplicate recurring findings.
-- Let maintainers dismiss, snooze, or mark findings as accepted risk.
-- Add repository-specific maintenance policy.
+- [x] Keep unmatched packages explicitly unclassified; do not infer transitivity from absence.
+- [x] Add deterministic findings engine with versioned schema, stable IDs, evidence, severity/confidence, and scan-time deduplication.
+- [x] Add opt-in OSV advisory lookup and normalized advisory-to-finding ingestion (no vulnerability finding without advisory match).
+- [ ] Ingest GitHub Dependabot alerts where permission and API access allow.
+- [ ] Explain update impact and classify severity with richer impact analysis.
+- [ ] Persist findings across scans with lifecycle management/deduplication history.
+- [ ] Let maintainers dismiss, snooze, or mark findings as accepted risk.
+- [ ] Add repository-specific maintenance policy.
 
 Acceptance criteria:
 - Every finding links to a source file or provider alert.
