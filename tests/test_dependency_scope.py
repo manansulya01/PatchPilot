@@ -3,7 +3,7 @@ from dependency_scope import annotate_dependency_scope
 
 def test_matches_direct_dependencies_and_evaluates_python_constraints():
     resolved = [
-        {"ecosystem": "python", "name": "Fast_API", "resolved_version": "0.115.6", "lockfile": "uv.lock"},
+        {"ecosystem": "python", "name": "Fast_API[extra]", "resolved_version": "0.115.6", "lockfile": "uv.lock"},
         {"ecosystem": "python", "name": "httpx", "resolved_version": "0.20.0", "lockfile": "uv.lock"},
         {"ecosystem": "npm", "name": "react", "resolved_version": "19.0.0", "lockfile": "package-lock.json"},
     ]
@@ -16,8 +16,8 @@ def test_matches_direct_dependencies_and_evaluates_python_constraints():
     results = annotate_dependency_scope(resolved, declared)
     by_name = {item["name"]: item for item in results}
 
-    assert by_name["Fast_API"]["scope"] == "DIRECT"
-    assert by_name["Fast_API"]["constraint_assessment"] == "ALLOWED"
+    assert by_name["Fast_API[extra]"]["scope"] == "DIRECT"
+    assert by_name["Fast_API[extra]"]["constraint_assessment"] == "ALLOWED"
     assert by_name["httpx"]["constraint_assessment"] == "OUTSIDE_DECLARED_RANGE"
     assert by_name["react"]["scope"] == "DIRECT"
     assert by_name["react"]["constraint_assessment"] == "UNKNOWN"
