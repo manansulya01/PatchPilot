@@ -20,7 +20,7 @@ The existing app is a useful prototype for the evidence-first report experience.
 - [x] Preserve the existing PatchPilot repository and its evidence-first philosophy.
 - [x] Define the autonomous maintenance product direction.
 - [x] Update the public README and positioning to distinguish current MVP from planned platform.
-- [ ] Add architecture decision records for repository access, execution isolation, and evidence states.
+- [x] Add architecture decision records for repository access, execution isolation, and evidence states.
 
 ## Phase 1 — Repository understanding (read-only)
 
