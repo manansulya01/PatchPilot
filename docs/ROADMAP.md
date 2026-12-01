@@ -43,7 +43,8 @@ Acceptance criteria:
 
 Goal: create actionable, traceable work items.
 
-- Detect outdated direct dependencies from lockfiles/manifests.
+- [x] Compare resolved package versions with latest stable public PyPI/npm releases (informational only; no install or compatibility claim).
+- Distinguish direct from transitive dependencies and evaluate manifest constraints.
 - Ingest GitHub Dependabot alerts where permission and API access allow.
 - Explain update impact and classify severity.
 - Deduplicate recurring findings.
