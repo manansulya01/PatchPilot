@@ -21,9 +21,9 @@
 - Test results:
   - 61 passed, 1 warning (Starlette TestClient deprecation warning from transitive dependency) in local run.
 - Commit SHA:
-  - `4ba20f7` (milestone code commit); log update follows in subsequent docs commit.
+  - `4ba20f7` (milestone code), `8f075f2` (log SHA record), `46617512850` CI run confirmed green for pushed branch.
 - CI result:
-  - Pending push/Actions check.
+  - GitHub Actions `Tests` run `46617512850` (pull_request, product/autonomous-maintenance-engine) completed: **success**.
 - Known limitations:
   - Yarn/pnpm parsing is conservative; direct/transitive classification is not inferred from those lockfiles alone in many cases.
   - npm constraint ranges are not evaluated (recorded as `UNKNOWN`) to avoid false compatibility claims.
