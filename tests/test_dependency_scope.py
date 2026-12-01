@@ -17,7 +17,7 @@ def test_matches_direct_dependencies_and_evaluates_python_constraints():
     by_name = {item["name"]: item for item in results}
 
     assert by_name["Fast_API"]["scope"] == "DIRECT"
-    assert by_name["Fast_API[extra]"]["constraint_assessment"] == "ALLOWED"
+    assert by_name["Fast_API"]["constraint_assessment"] == "ALLOWED"
     assert by_name["httpx"]["constraint_assessment"] == "OUTSIDE_DECLARED_RANGE"
     assert by_name["react"]["scope"] == "DIRECT"
     assert by_name["react"]["constraint_assessment"] == "UNKNOWN"
