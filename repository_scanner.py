@@ -138,6 +138,59 @@ def _parse_package_json(path: Path, relative: str, max_bytes: int) -> tuple[list
     return found, test_commands
 
 
+
+def _parse_lockfile(path: Path, relative: str, max_bytes: int) -> list[dict[str, str]]:
+    """Read resolved package versions from supported lockfiles without running tooling."""
+    content = _read_text(path, max_bytes)
+    if content is None:
+        return []
+
+    if path.name == "package-lock.json":
+        try:
+            data = json.loads(content)
+        except (json.JSONDecodeError, TypeError):
+            return []
+        packages = data.get("packages", {}) if isinstance(data, dict) else {}
+        if not isinstance(packages, dict):
+            return []
+        found: list[dict[str, str]] = []
+        for package_path, details in packages.items():
+            if not isinstance(package_path, str) or not package_path.startswith("node_modules/"):
+                continue
+            if not isinstance(details, dict) or not isinstance(details.get("version"), str):
+                continue
+            name = package_path.rsplit("node_modules/", 1)[-1]
+            if name:
+                found.append({
+                    "ecosystem": "npm",
+                    "name": name,
+                    "resolved_version": details["version"],
+                    "lockfile": relative,
+                })
+        return found
+
+    try:
+        data = tomllib.loads(content)
+    except (tomllib.TOMLDecodeError, ValueError):
+        return []
+    packages = data.get("package", []) if path.name == "poetry.lock" else data.get("packages", [])
+    if not isinstance(packages, list):
+        return []
+
+    found = []
+    for package in packages:
+        if not isinstance(package, dict):
+            continue
+        name, version = package.get("name"), package.get("version")
+        if isinstance(name, str) and isinstance(version, str):
+            found.append({
+                "ecosystem": "python",
+                "name": name,
+                "resolved_version": version,
+                "lockfile": relative,
+            })
+    return found
+
 def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes: int = 1_000_000) -> dict[str, Any]:
     """Read repository metadata and manifests only. Never imports or executes project code."""
     base = Path(root).expanduser().resolve()
@@ -150,6 +203,8 @@ def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes:
     truncated = False
     languages: set[str] = set()
     manifests: list[str] = []
+    lockfiles: list[str] = []
+    resolved_dependencies: list[dict[str, str]] = []
     workflows: list[str] = []
     test_configs: list[str] = []
     dependencies: list[dict[str, str]] = []
@@ -193,6 +248,9 @@ def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes:
                 found, tests = _parse_package_json(path, relative, max_file_bytes)
                 dependencies.extend(found)
                 discovered_tests.extend(tests)
+            elif filename in {"package-lock.json", "uv.lock", "poetry.lock"}:
+                lockfiles.append(relative)
+                resolved_dependencies.extend(_parse_lockfile(path, relative, max_file_bytes))
             elif filename in {"pytest.ini", "tox.ini", "jest.config.js", "jest.config.ts", "vitest.config.js", "vitest.config.ts"}:
                 test_configs.append(relative)
             elif filename in {"pytest.yml", "pytest.yaml"}:
@@ -215,13 +273,16 @@ def scan_repository(root: str | Path, *, max_files: int = 10000, max_file_bytes:
         "truncated": truncated,
         "languages": sorted(languages),
         "manifests": sorted(set(manifests)),
+        "lockfiles": sorted(set(lockfiles)),
+        "resolved_dependency_count": len(resolved_dependencies),
+        "resolved_dependencies": sorted(resolved_dependencies, key=lambda item: (item["ecosystem"], item["name"].lower(), item["resolved_version"], item["lockfile"])),
         "dependency_count": len(unique_dependencies),
         "dependencies": sorted(unique_dependencies.values(), key=lambda item: (item["ecosystem"], item["name"].lower(), item["source"])),
         "test_configuration": sorted(set(test_configs + discovered_tests)),
         "ci_workflows": sorted(set(workflows)),
         "limitations": [
             "This scan reads filenames and selected manifests only; it does not execute repository code.",
-            "It does not query package registries or determine whether dependencies are outdated or vulnerable.",
+            "Lockfile versions are recorded as resolved versions, but are not compared with package registries or vulnerability databases.",
             "It does not prove that discovered test commands are safe or that tests pass.",
             "Unsupported manifest formats and dependencies declared indirectly may be missed.",
         ],
