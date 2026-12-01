@@ -34,12 +34,13 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Heuristic patch preflight for selected risky patterns and malformed or oversized diffs.
 - Downloadable JSON evidence report with SHA-256 fingerprints.
 - Read-only local repository inventory for Python and Node.js manifests, declared dependencies, resolved versions from npm `package-lock.json`, Python `uv.lock`, and `poetry.lock`, test configuration, and GitHub Actions workflow files.
+- Optional, read-only latest-stable version comparisons against the public PyPI and npm registries.
 - Health endpoint and automated API tests.
 
 ## What is not implemented yet
 
 - GitHub repository connection or cloning.
-- Automated dependency freshness or vulnerability checks.
+- Automated vulnerability/advisory checks or private-registry checks.
 - Applying proposed patches to a repository.
 - Executing generated code or running project tests.
 - An isolated execution sandbox.
@@ -61,7 +62,7 @@ Open http://127.0.0.1:8000.
 
 ## Scan a local repository
 
-The read-only inventory scans a project directory without importing or executing its code. It inventories supported manifests, declared Python/npm dependencies, resolved package versions from supported lockfiles (`package-lock.json`, `uv.lock`, and `poetry.lock`), test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply. Lockfile versions are recorded as facts; PatchPilot does not yet check registries for newer versions or vulnerability advisories.
+The read-only inventory scans a project directory without importing or executing its code. It inventories supported manifests, declared Python/npm dependencies, resolved package versions from supported lockfiles (`package-lock.json`, `uv.lock`, and `poetry.lock`), test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply. Lockfile versions are recorded as facts. To compare them with the latest stable public registry versions, explicitly add `--check-updates`. This sends package names (not source files or credentials) to the official public PyPI/npm registry endpoints. The check is bounded to 200 lookups, uses a six-second timeout per request, and never downloads or installs packages. Private registries, vulnerability advisories, compatibility, and breaking-change analysis are not checked.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/scan_repository.py "C:\path\to\your\repository"
@@ -73,7 +74,15 @@ To save a JSON report:
 .\.venv\Scripts\python.exe scripts/scan_repository.py "C:\path\to\your\repository" --output patchpilot-inventory.json
 ```
 
-This is an inventory only. It does not query package registries, identify vulnerabilities, run tests, or prove repository health.
+To opt in to public registry version comparisons:
+
+```powershell
+.\\.venv\\Scripts\\python.exe scripts\\scan_repository.py "C:\\path\\to\\your\\repository" --check-updates
+```
+
+The default scan makes no network requests. Use `--max-update-checks 50` to lower the lookup limit (the allowed range is 1–200). Registry timeouts and unknown version formats are reported as `UNKNOWN`, never as `CURRENT`.
+
+This is an inventory only. It does not install packages, identify vulnerabilities, run tests, or prove repository health. Registry comparisons are informational: a newer version is not a security finding or a guarantee that an update is compatible.
 
 ## Connect a model (optional)
 
