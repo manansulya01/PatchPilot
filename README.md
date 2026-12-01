@@ -33,7 +33,7 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Explicit disclosure when source code is sent to an external model provider.
 - Heuristic patch preflight for selected risky patterns and malformed or oversized diffs.
 - Downloadable JSON evidence report with SHA-256 fingerprints.
-- Read-only local repository inventory for Python and Node.js manifests, declared dependencies, test configuration, and GitHub Actions workflow files.
+- Read-only local repository inventory for Python and Node.js manifests, declared dependencies, resolved versions from npm `package-lock.json`, Python `uv.lock`, and `poetry.lock`, test configuration, and GitHub Actions workflow files.
 - Health endpoint and automated API tests.
 
 ## What is not implemented yet
@@ -61,7 +61,7 @@ Open http://127.0.0.1:8000.
 
 ## Scan a local repository
 
-The read-only inventory scans a project directory without importing or executing its code. It inventories supported manifests, declared Python/npm dependencies, test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply.
+The read-only inventory scans a project directory without importing or executing its code. It inventories supported manifests, declared Python/npm dependencies, resolved package versions from supported lockfiles (`package-lock.json`, `uv.lock`, and `poetry.lock`), test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply. Lockfile versions are recorded as facts; PatchPilot does not yet check registries for newer versions or vulnerability advisories.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/scan_repository.py "C:\path\to\your\repository"
