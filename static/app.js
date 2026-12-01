@@ -67,7 +67,7 @@ async function refreshConfig() {
     $("top-settings").classList.toggle("hidden", !runtimeConfigAllowed || !liveInferenceAllowed);
     $("connection-title").textContent = !liveInferenceAllowed
       ? "Demo-only deployment"
-      : (data.configured ? "Nebius connected" : (runtimeConfigAllowed ? "Demo mode" : "Demo-only deployment"));
+      : (data.configured ? "Model connected" : (runtimeConfigAllowed ? "Demo mode" : "Demo-only deployment"));
     $("connection-subtitle").textContent = !liveInferenceAllowed
       ? "Live model requests disabled here"
       : (data.configured ? data.model : (runtimeConfigAllowed ? "No API key needed" : "Live setup disabled here"));
@@ -79,7 +79,7 @@ async function refreshConfig() {
       $("privacy-label").innerHTML = '<span class="privacy-dot"></span> Demo mode · no model call';
       $("source-privacy-note").innerHTML = '<span class="mini-dot"></span> Source stays in this browser for Demo mode';
     } else if (data.configured && $("mode").value === "demo") {
-      $("mode-note").textContent = "A model connection is configured. Select Live Nemotron to use it.";
+      $("mode-note").textContent = "A model connection is configured. Select Live model to use it.";
     }
   } catch (_) {
     $("connection-title").textContent = "Server unavailable";
@@ -168,7 +168,7 @@ async function runAnalysis() {
   $("analyze").innerHTML = '<span class="loader-small"></span> Analyzing…';
   setStatus("ANALYZING");
   showView("loading");
-  $("loading-caption").textContent = mode === "live" ? "Requesting analysis from your configured Nebius model" : "Preparing clearly labeled illustrative output";
+  $("loading-caption").textContent = mode === "live" ? "Requesting analysis from your configured model" : "Preparing clearly labeled illustrative output";
   const started = performance.now();
   try {
     const response = await fetch("/api/analyze", {
@@ -193,7 +193,7 @@ async function runAnalysis() {
   }
 }
 function renderReport(data) {
-  $("model-badge").textContent = data.mode === "live" ? "LIVE · " + (data.model || "NVIDIA MODEL") : "DEMO · SIMULATED";
+  $("model-badge").textContent = data.mode === "live" ? "LIVE · " + (data.model || "CONNECTED MODEL") : "DEMO · SIMULATED";
   $("elapsed").textContent = `${data.elapsed_ms || 0} ms`;
   $("analysis-text").textContent = data.analysis || "No root-cause explanation returned.";
   $("patch-text").textContent = data.patch || "# No patch proposed. More source context may be needed.";
@@ -263,11 +263,11 @@ $("analyze").addEventListener("click", runAnalysis);
 $("mode").addEventListener("change", () => {
   const live = $("mode").value === "live";
   $("mode-note").textContent = live
-    ? "Live mode calls your configured model. It requires working Nebius credentials and an available model ID."
+    ? "Live mode sends your bug report and source code to the configured model provider. Check the provider's data policy before submitting private code."
     : "Demo output is illustrative. It does not call an AI model or execute tests.";
   $("mode-note").style.color = live ? "#a8c7ff" : "";
-  $("privacy-label").innerHTML = '<span class="privacy-dot"></span> ' + (live ? "Nebius API on submit" : "Demo stays local");
-  $("source-privacy-note").innerHTML = '<span class="mini-dot"></span> ' + (live ? "Bug report and source code will be sent to Nebius on submit" : "Source stays in this browser for Demo mode");
+  $("privacy-label").innerHTML = '<span class="privacy-dot"></span> ' + (live ? "External model API on submit" : "Demo stays local");
+  $("source-privacy-note").innerHTML = '<span class="mini-dot"></span> ' + (live ? "Bug report and source code will be sent to your configured model provider" : "Source stays in this browser for Demo mode");
   $("mode-select");
 });
 $("open-settings").addEventListener("click", openSettings);
