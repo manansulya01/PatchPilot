@@ -52,9 +52,9 @@
 - Test results:
   - 79 passed, 1 warning (Starlette TestClient deprecation warning).
 - Commit SHA:
-  - (to be recorded after commit)
+  - `d7579aa` (milestone code commit)
 - CI result:
-  - (to be recorded after push)
+  - GitHub Actions `Tests` run `46628707285` (pull_request) completed: **success**.
 - Known limitations:
   - Advisory integration currently includes OSV opt-in client and normalized advisory ingestion; GitHub Advisory DB/npm audit/PyPI-specific advisory enrichment not fully integrated yet.
   - Findings are generated per-scan; persistence/dedup lifecycle across scans is planned for Milestone 4.
