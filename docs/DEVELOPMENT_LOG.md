@@ -83,9 +83,9 @@
 - Test results:
   - 83 passed, 3 warnings (Starlette TestClient deprecation, FastAPI on_event deprecation).
 - Commit SHA:
-  - (to be recorded after commit)
+  - `26bcbf0` (milestone code commit)
 - CI result:
-  - (to be recorded after push)
+  - GitHub Actions `Tests` run `46631633018` (pull_request) completed: **success**.
 - Known limitations:
   - Local SQLite only; PostgreSQL, full auth/org ownership, retention config, audit logs, and broader Milestone 4 hardening are not complete.
   - Dashboard uses local repository paths (no GitHub App integration yet).
