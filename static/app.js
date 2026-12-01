@@ -70,7 +70,7 @@ async function refreshConfig() {
       : (data.configured ? "Model connected" : (runtimeConfigAllowed ? "Demo mode" : "Demo-only deployment"));
     $("connection-subtitle").textContent = !liveInferenceAllowed
       ? "Live model requests disabled here"
-      : (data.configured ? data.model : (runtimeConfigAllowed ? "No API key needed" : "Live setup disabled here"));
+      : (data.configured ? data.model : (runtimeConfigAllowed ? "Connect a compatible model" : "Live setup disabled here"));
     $("connection-dot").classList.toggle("connected", Boolean(data.configured) && liveInferenceAllowed);
     if (data.base_url) $("base-url").value = data.base_url;
     if (data.model) $("model-id").value = data.model;
