@@ -154,7 +154,7 @@ def _parse_lockfile(path: Path, relative: str, max_bytes: int) -> list[dict[str,
             return []
         found: list[dict[str, str]] = []
         packages = data.get("packages", {})
-        if isinstance(packages, dict):
+        if isinstance(packages, dict) and packages:
             for package_path, details in packages.items():
                 if not isinstance(package_path, str) or not package_path.startswith("node_modules/"):
                     continue
