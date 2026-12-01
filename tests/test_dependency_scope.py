@@ -29,8 +29,8 @@ def test_absent_manifest_match_is_not_mislabeled_transitive():
 
     result = annotate_dependency_scope(resolved, [])[0]
 
-    assert result["scope"] == "NOT_DECLARED_IN_SCANNED_MANIFESTS"
-    assert "does not prove" in result["constraint_note"]
+    assert result["scope"] == "UNKNOWN"
+    assert "transitivity" in result["constraint_note"].lower() or "unknown" in result["constraint_note"].lower()
 
 
 def test_truncated_inventory_keeps_unmatched_scope_unknown():

@@ -29,10 +29,12 @@ Goal: connect a GitHub repository and produce a trustworthy inventory without ex
 - GitHub App or narrowly scoped OAuth installation with least-privilege permissions.
 - Repository selection and connection status.
 - Read repository metadata, default branch, manifests, lockfiles, CI workflows, and test configuration.
-- [x] Add local read-only manifest inventory CLI for Python and Node.js.\n- Parse supported ecosystems: Python first; Node.js second.
-- Produce a repository inventory and maintenance findings.
-- Store installation credentials securely; never expose tokens to the browser or logs.
-- Add tests using fixtures and mocked GitHub responses.
+- [x] Add local read-only manifest inventory CLI for Python and Node.js.
+- [x] Improve Python and Node.js manifest/lockfile parsing, workspace/monorepo detection, unsupported/incomplete reporting, and evidence-based dependency scope classification (DIRECT/TRANSITIVE/UNKNOWN only when supported).
+- [ ] Parse supported ecosystems more deeply (broader workspace member expansion, additional lockfile fidelity, and ecosystem-specific edge cases).
+- [ ] Produce a repository inventory and maintenance findings.
+- [ ] Store installation credentials securely; never expose tokens to the browser or logs.
+- [ ] Add tests using fixtures and mocked GitHub responses.
 
 Acceptance criteria:
 - A user can connect one repository and see detected language, package manifests, dependency counts, test commands discovered from configuration, and scan timestamp.

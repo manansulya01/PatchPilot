@@ -33,9 +33,9 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Explicit disclosure when source code is sent to an external model provider.
 - Heuristic patch preflight for selected risky patterns and malformed or oversized diffs.
 - Downloadable JSON evidence report with SHA-256 fingerprints.
-- Read-only local repository inventory for Python and Node.js manifests, declared dependencies, resolved versions from npm `package-lock.json`, Python `uv.lock`, and `poetry.lock`, test configuration, and GitHub Actions workflow files.
+- Read-only local repository inventory for Python and Node.js ecosystems: manifests (`requirements*.txt/.in`, `pyproject.toml` including PEP 621/PEP 735/Poetry groups, `setup.cfg`, `Pipfile`, `package.json`), lockfiles (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` conservative, `pnpm-lock.yaml` when PyYAML is available, `uv.lock`, `poetry.lock`, `Pipfile.lock`), workspace/monorepo signals, test configuration, and GitHub Actions workflow files.
 - Optional, read-only latest-stable version comparisons against the public PyPI and npm registries.
-- Evidence-backed dependency scope: direct dependencies are matched to supported manifests; unmatched packages are not automatically labeled transitive.
+- Evidence-backed dependency scope classification: `DIRECT`, `TRANSITIVE` (only when lockfile evidence supports it), or `UNKNOWN` when evidence is insufficient; unmatched packages are never falsely labeled transitive.
 - Python direct-dependency constraints are checked where the declared range uses supported PEP 440 syntax; npm ranges are retained as evidence but compatibility is left unknown.
 - Health endpoint and automated API tests.
 
@@ -64,7 +64,9 @@ Open http://127.0.0.1:8000.
 
 ## Scan a local repository
 
-The read-only inventory scans a project directory without importing or executing its code. It inventories supported manifests, declared Python/npm dependencies, resolved package versions from supported lockfiles (`package-lock.json`, `uv.lock`, and `poetry.lock`), test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply. Lockfile versions are recorded as facts. To compare them with the latest stable public registry versions, explicitly add `--check-updates`. This sends package names (not source files or credentials) to the official public PyPI/npm registry endpoints. The check is bounded to 200 lookups, uses a six-second timeout per request, and never downloads or installs packages. Private registries, vulnerability advisories, npm range compatibility, and breaking-change analysis are not checked. Python constraints are evaluated only when the declaration can be parsed as a PEP 440 specifier.
+The read-only inventory scans a project directory without importing or executing its code. It inventories supported Python/Node manifests, declared dependencies, resolved package versions from supported lockfiles, workspace/monorepo signals, test configuration, and GitHub Actions workflow files. Common generated folders are skipped, and file-count/file-size limits apply.
+
+Supported manifests include `requirements*.txt/.in`, `pyproject.toml` (PEP 621 dependencies, PEP 735 dependency groups, Poetry dependencies/groups), `setup.cfg`, `Pipfile`, and `package.json`. Supported lockfiles include `package-lock.json`/`npm-shrinkwrap.json`, `yarn.lock` (conservative parsing), `pnpm-lock.yaml` (when PyYAML is available), `uv.lock`, `poetry.lock`, and `Pipfile.lock`. Unsupported or incomplete dependency metadata is reported explicitly in the output.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/scan_repository.py "C:\path\to\your\repository"
@@ -84,7 +86,7 @@ To opt in to public registry version comparisons:
 
 The default scan makes no network requests. Use `--max-update-checks 50` to lower the lookup limit (the allowed range is 1–200). Registry timeouts and unknown version formats are reported as `UNKNOWN`, never as `CURRENT`.
 
-This is an inventory only. A package absent from scanned manifests is not necessarily transitive: unsupported manifests, workspaces, aliases, and dynamic declarations can be missed. It does not install packages, identify vulnerabilities, run tests, or prove repository health. Registry comparisons are informational: a newer version is not a security finding or a guarantee that an update is compatible.
+This is an inventory only. Dependency scope is evidence-based: `DIRECT` when a supported manifest or lockfile evidence declares it, `TRANSITIVE` only when lockfile evidence supports it, otherwise `UNKNOWN`. A package absent from scanned manifests is not falsely labeled transitive. It does not install packages, identify vulnerabilities, run tests, or prove repository health. Registry comparisons are informational: a newer version is not a security finding or a guarantee that an update is compatible.
 
 ## Connect a model (optional)
 
