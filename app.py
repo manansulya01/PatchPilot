@@ -26,7 +26,7 @@ STATIC = ROOT / "static"
 
 app = FastAPI(
     title="PatchPilot",
-    description="Verification-first AI debugging workspace",
+    description="Evidence-first software maintenance and repair workspace",
     version="0.2.0",
 )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -34,16 +34,16 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 # Credentials are intentionally process-memory-only. Restarting the server clears them.
 _config_lock = RLock()
 _config: dict[str, str | bool] = {
-    "api_key": os.getenv("NEBIUS_API_KEY", ""),
-    "base_url": os.getenv("NEBIUS_BASE_URL", "https://api.tokenfactory.nebius.com/v1"),
-    "model": os.getenv("NEBIUS_MODEL", "nvidia/Nemotron-3_5-Lightning"),
+    "api_key": os.getenv("PATCHPILOT_API_KEY", ""),
+    "base_url": os.getenv("PATCHPILOT_API_BASE_URL", ""),
+    "model": os.getenv("PATCHPILOT_MODEL", ""),
 }
 
 
 class ConnectionSettings(BaseModel):
     api_key: SecretStr | None = None
-    base_url: str = Field(default="https://api.tokenfactory.nebius.com/v1", max_length=500)
-    model: str = Field(default="nvidia/Nemotron-3_5-Lightning", max_length=200)
+    base_url: str = Field(default="", max_length=500)
+    model: str = Field(default="", max_length=200)
     clear: bool = False
 
 
@@ -62,7 +62,7 @@ def _live_inference_allowed() -> bool:
 def _connection_snapshot() -> dict:
     with _config_lock:
         return {
-            "configured": bool(_config["api_key"] and _config["model"]),
+            "configured": bool(_config["base_url"] and _config["model"]),
             "base_url": _config["base_url"],
             "model": _config["model"],
             "key_present": bool(_config["api_key"]),
@@ -98,10 +98,10 @@ def test_connection():
         base_url = str(_config["base_url"])
         model = str(_config["model"])
     if not snapshot["configured"]:
-        raise HTTPException(503, "Save a Nebius API key and model ID before testing the connection.")
+        raise HTTPException(503, "Configure an API base URL and model ID before testing the connection.")
     started = time.monotonic()
     try:
-        client = OpenAI(api_key=api_key, base_url=base_url, timeout=25.0, max_retries=0)
+        client = OpenAI(api_key=api_key or "local-no-key", base_url=base_url, timeout=25.0, max_retries=0)
         response = client.chat.completions.create(
             model=model,
             messages=[
@@ -121,7 +121,7 @@ def test_connection():
             "note": "This confirms one live completion request, not model correctness or benchmark performance.",
         }
     except Exception as exc:
-        raise HTTPException(502, f"Nebius connection test failed ({type(exc).__name__}). Check model availability, endpoint, account access, and credits.") from None
+        raise HTTPException(502, f"Model connection test failed ({type(exc).__name__}). Check the endpoint, model ID, and provider access.") from None
 
 
 
@@ -142,14 +142,12 @@ def set_config(settings: ConnectionSettings):
 
         parsed_url = urlsplit(base_url)
         host = (parsed_url.hostname or "").lower()
-        is_nebius_https = parsed_url.scheme == "https" and (host == "nebius.com" or host.endswith(".nebius.com"))
+        is_secure_remote = parsed_url.scheme == "https" and bool(host)
         is_local_loopback = parsed_url.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}
-        if parsed_url.username or parsed_url.password or not (is_nebius_https or is_local_loopback):
-            raise HTTPException(400, "Use an HTTPS Nebius endpoint; HTTP is allowed only for localhost loopback testing.")
-        if not key:
-            raise HTTPException(400, "Enter an API key. The key is kept in memory only.")
+        if parsed_url.username or parsed_url.password or not (is_secure_remote or is_local_loopback):
+            raise HTTPException(400, "Use an HTTPS API endpoint; HTTP is allowed only for localhost loopback development.")
         if not model:
-            raise HTTPException(400, "Enter the exact model ID available in your Nebius account.")
+            raise HTTPException(400, "Enter the model ID exposed by your provider.")
 
         _config.update(api_key=key, base_url=base_url, model=model)
 
@@ -267,10 +265,10 @@ def analyze(req: BugRequest):
     if not snapshot["configured"]:
         raise HTTPException(
             503,
-            "Live model is not configured. Open Model connection and provide a Nebius API key and available NVIDIA model ID, or switch to Demo mode.",
+            "Live model is not configured. Open Model connection and provide a compatible API endpoint and model ID, or switch to Demo mode.",
         )
 
-    client = OpenAI(api_key=api_key, base_url=base_url, timeout=75.0, max_retries=1)
+    client = OpenAI(api_key=api_key or "local-no-key", base_url=base_url, timeout=75.0, max_retries=1)
     input_payload = json.dumps(
         {"bug_report": req.description, "language": req.language, "source_code": req.code},
         ensure_ascii=False,
@@ -406,4 +404,4 @@ Return valid JSON only with keys: verdict (one of REVISE, APPROVE_WITH_CAUTION, 
         }
     except Exception as exc:
         # Avoid returning credentials or request headers in error text.
-        raise HTTPException(502, f"Nebius model request failed ({type(exc).__name__}). Check the endpoint, model ID, credits, and API access.") from None
+        raise HTTPException(502, f"Model request failed ({type(exc).__name__}). Check the API endpoint, model ID, and provider access.") from None
