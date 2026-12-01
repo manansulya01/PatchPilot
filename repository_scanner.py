@@ -173,7 +173,7 @@ def _parse_lockfile(path: Path, relative: str, max_bytes: int) -> list[dict[str,
         data = tomllib.loads(content)
     except (tomllib.TOMLDecodeError, ValueError):
         return []
-    packages = data.get("package", []) if path.name == "poetry.lock" else data.get("packages", [])
+    packages = data.get("package", [])
     if not isinstance(packages, list):
         return []
 
