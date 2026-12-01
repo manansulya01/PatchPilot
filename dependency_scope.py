@@ -8,7 +8,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 def _python_name(name: str) -> str:
     """Apply PEP 503 normalization for Python distribution names."""
-    name_without_extras = re.sub(r"\\[.*\\]$", "", name.strip())
+    name_without_extras = re.sub(r"\[.*\]$", "", name.strip())
     return re.sub(r"[-_.]+", "-", name_without_extras).lower()
 
 
