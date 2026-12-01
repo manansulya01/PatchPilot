@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from repository_scanner import scan_repository
+from dependency_updates import check_dependency_updates
 
 
 def main() -> int:
@@ -18,6 +19,8 @@ def main() -> int:
     parser.add_argument("--max-files", type=int, default=10000)
     parser.add_argument("--max-file-bytes", type=int, default=1_000_000)
     parser.add_argument("--output", type=Path, help="Optional path for the JSON report")
+    parser.add_argument("--check-updates", action="store_true", help="Opt in to public PyPI/npm registry lookups for resolved packages")
+    parser.add_argument("--max-update-checks", type=int, default=100, help="Maximum registry lookups (1–200; default: 100)")
     args = parser.parse_args()
 
     try:
@@ -26,6 +29,10 @@ def main() -> int:
             max_files=args.max_files,
             max_file_bytes=args.max_file_bytes,
         )
+        if args.check_updates:
+            report["dependency_updates"] = check_dependency_updates(
+                report["resolved_dependencies"], max_checks=args.max_update_checks
+            )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
