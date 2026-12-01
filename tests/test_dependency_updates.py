@@ -1,4 +1,4 @@
-from dependency_updates import _stable_pypi_version, check_dependency_updates
+from dependency_updates import _registry_latest, _stable_pypi_version, check_dependency_updates
 
 
 def test_registry_comparison_marks_updates_and_current_versions():
@@ -82,3 +82,32 @@ def test_registry_check_limit_is_validated():
 
     with pytest.raises(ValueError, match="between 1 and 200"):
         check_dependency_updates([], max_checks=0)
+
+
+
+def test_npm_registry_ignores_prerelease_latest_tag(monkeypatch):
+    import dependency_updates
+
+    monkeypatch.setattr(dependency_updates, "_fetch_json", lambda _url: {
+        "dist-tags": {"latest": "4.0.0-beta.1"},
+        "versions": {
+            "3.8.0": {},
+            "4.0.0-beta.1": {},
+            "4.0.0-rc.2": {},
+        },
+    })
+
+    assert _registry_latest("npm", "sample") == ("3.8.0", "registry.npmjs.org")
+
+
+def test_pypi_registry_ignores_empty_and_yanked_releases():
+    metadata = {
+        "info": {"version": "5.0.0"},
+        "releases": {
+            "4.0.0": [],
+            "4.1.0": [{"yanked": True}],
+            "4.2.0": [{"yanked": False}],
+        },
+    }
+
+    assert _stable_pypi_version(metadata) == "4.2.0"
