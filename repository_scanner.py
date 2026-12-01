@@ -150,23 +150,45 @@ def _parse_lockfile(path: Path, relative: str, max_bytes: int) -> list[dict[str,
             data = json.loads(content)
         except (json.JSONDecodeError, TypeError):
             return []
-        packages = data.get("packages", {}) if isinstance(data, dict) else {}
-        if not isinstance(packages, dict):
+        if not isinstance(data, dict):
             return []
         found: list[dict[str, str]] = []
-        for package_path, details in packages.items():
-            if not isinstance(package_path, str) or not package_path.startswith("node_modules/"):
-                continue
-            if not isinstance(details, dict) or not isinstance(details.get("version"), str):
-                continue
-            name = package_path.rsplit("node_modules/", 1)[-1]
-            if name:
-                found.append({
-                    "ecosystem": "npm",
-                    "name": name,
-                    "resolved_version": details["version"],
-                    "lockfile": relative,
-                })
+        packages = data.get("packages", {})
+        if isinstance(packages, dict):
+            for package_path, details in packages.items():
+                if not isinstance(package_path, str) or not package_path.startswith("node_modules/"):
+                    continue
+                if not isinstance(details, dict) or not isinstance(details.get("version"), str):
+                    continue
+                name = package_path.rsplit("node_modules/", 1)[-1]
+                if name:
+                    found.append({
+                        "ecosystem": "npm",
+                        "name": name,
+                        "resolved_version": details["version"],
+                        "lockfile": relative,
+                    })
+        else:
+            # npm lockfile v1 stores a nested dependencies tree instead of a packages map.
+            pending = [data.get("dependencies", {})]
+            while pending:
+                dependencies = pending.pop()
+                if not isinstance(dependencies, dict):
+                    continue
+                for name, details in dependencies.items():
+                    if not isinstance(name, str) or not isinstance(details, dict):
+                        continue
+                    version = details.get("version")
+                    if isinstance(version, str):
+                        found.append({
+                            "ecosystem": "npm",
+                            "name": name,
+                            "resolved_version": version,
+                            "lockfile": relative,
+                        })
+                    nested = details.get("dependencies")
+                    if isinstance(nested, dict):
+                        pending.append(nested)
         return found
 
     try:
