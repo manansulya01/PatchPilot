@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -42,7 +43,7 @@ def _stable_pypi_version(metadata: dict[str, Any]) -> str | None:
                 continue
             if parsed.is_prerelease or parsed.is_devrelease:
                 continue
-            if isinstance(files, list) and files and all(
+            if not isinstance(files, list) or not files or all(
                 isinstance(item, dict) and item.get("yanked") is True for item in files
             ):
                 continue
@@ -63,7 +64,7 @@ def _stable_pypi_version(metadata: dict[str, Any]) -> str | None:
 
 def _registry_latest(ecosystem: str, name: str) -> tuple[str | None, str]:
     if ecosystem == "python":
-        normalized = name.lower().replace("_", "-").replace(".", "-")
+        normalized = re.sub(r"[-_.]+", "-", name).lower()
         url = f"https://pypi.org/pypi/{quote(normalized, safe='-')}/json"
         metadata = _fetch_json(url)
         latest = _stable_pypi_version(metadata)
@@ -76,9 +77,26 @@ def _registry_latest(ecosystem: str, name: str) -> tuple[str | None, str]:
         metadata = _fetch_json(url)
         tags = metadata.get("dist-tags", {})
         latest = tags.get("latest") if isinstance(tags, dict) else None
-        if not isinstance(latest, str):
-            raise ValueError("npm registry did not provide a latest dist-tag.")
-        return latest, "registry.npmjs.org"
+        if isinstance(latest, str):
+            try:
+                parsed_latest = Version(latest.lstrip("v"))
+                if not parsed_latest.is_prerelease and not parsed_latest.is_devrelease:
+                    return latest, "registry.npmjs.org"
+            except InvalidVersion:
+                pass
+        versions = metadata.get("versions", {})
+        stable_versions: list[Version] = []
+        if isinstance(versions, dict):
+            for raw_version in versions:
+                try:
+                    parsed = Version(str(raw_version).lstrip("v"))
+                except InvalidVersion:
+                    continue
+                if not parsed.is_prerelease and not parsed.is_devrelease:
+                    stable_versions.append(parsed)
+        if stable_versions:
+            return str(max(stable_versions)), "registry.npmjs.org"
+        raise ValueError("npm registry did not provide a stable release version.")
 
     raise ValueError("Unsupported package ecosystem.")
 
