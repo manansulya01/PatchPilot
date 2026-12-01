@@ -44,7 +44,8 @@ Acceptance criteria:
 Goal: create actionable, traceable work items.
 
 - [x] Compare resolved package versions with latest stable public PyPI/npm releases (informational only; no install or compatibility claim).
-- Distinguish direct from transitive dependencies and evaluate manifest constraints.
+- [x] Match direct dependencies to supported manifests and evaluate parseable Python PEP 440 constraints.
+- Keep unmatched packages explicitly unclassified; do not infer transitivity from absence.
 - Ingest GitHub Dependabot alerts where permission and API access allow.
 - Explain update impact and classify severity.
 - Deduplicate recurring findings.
