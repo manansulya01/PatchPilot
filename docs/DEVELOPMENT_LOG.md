@@ -61,3 +61,35 @@
   - Test/CI/runtime detections are conservative and evidence-based; low-confidence signals are labeled accordingly.
 - Next milestone:
   - Milestone 3 - Repository dashboard and user experience (real backend-backed UI).
+
+
+## Milestone 3 - Repository dashboard and UX (with Milestone 4 persistence/API foundations)
+
+- Date: 2026-12-01 (local development)
+- Milestone name: Milestone 3 (+ Milestone 4 foundations)
+- Implemented features:
+  - SQLite persistence foundation (`core/db.py`, `core/store.py`) with schema migrations, repositories/scans/findings tables, and per-test DB isolation.
+  - Repository intelligence API: dashboard summary, repository CRUD, scan trigger (background task), scan history, findings list/detail with filters/search/pagination.
+  - Scan orchestration service (`core/scan_service.py`) wiring scanner + dependency updates + findings engine into persisted scan records and finding lifecycle updates (open/resolved/dismissed preserved).
+  - Dashboard UI: repository overview/stats, recent scans, repository workspace with findings/inventory/history tabs, finding detail/evidence viewer, scan trigger, loading/empty/error states; existing debug workspace preserved.
+- Files changed:
+  - `app.py`, `core/*`, `static/index.html`, `static/app.js`, `static/styles.css`
+  - `tests/conftest.py`, `tests/test_repository_api.py`
+  - `.github/workflows/tests.yml`, `.gitignore`, docs updates
+- Tests executed:
+  - `node --check static/app.js`
+  - `.venv\Scripts\python.exe -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings core tests scripts`
+  - `.venv\Scripts\python.exe -m pytest -q`
+- Test results:
+  - 83 passed, 3 warnings (Starlette TestClient deprecation, FastAPI on_event deprecation).
+- Commit SHA:
+  - (to be recorded after commit)
+- CI result:
+  - (to be recorded after push)
+- Known limitations:
+  - Local SQLite only; PostgreSQL, full auth/org ownership, retention config, audit logs, and broader Milestone 4 hardening are not complete.
+  - Dashboard uses local repository paths (no GitHub App integration yet).
+  - Scan runs in-process background task (no dedicated worker queue yet).
+  - Finding dismissal/snooze/repair workflows not implemented.
+- Next milestone:
+  - Complete remaining Milestone 4 backend/persistence requirements, then Milestone 5 GitHub integration.

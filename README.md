@@ -38,15 +38,16 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Evidence-backed dependency scope classification: `DIRECT`, `TRANSITIVE` (only when lockfile evidence supports it), or `UNKNOWN` when evidence is insufficient; unmatched packages are never falsely labeled transitive.
 - Python direct-dependency constraints are checked where the declared range uses supported PEP 440 syntax; npm ranges are retained as evidence but compatibility is left unknown.
 - Deterministic maintenance findings engine with versioned schema, stable IDs, traceable evidence, and optional OSV advisory lookups (opt-in).
+- Local repository intelligence dashboard (real backend data): add local repos, run scans, view findings/inventory/history/evidence, and dashboard summary backed by SQLite persistence.
 - Health endpoint and automated API tests.
 
 ## What is not implemented yet
 
-- GitHub repository connection or cloning.
-- Automated vulnerability/advisory checks or private-registry checks.
+- GitHub App repository connection, cloning, webhooks, and PR automation.
+- Full advisory coverage (OSV opt-in client exists; GitHub Advisory DB/npm audit/PyPI enrichment and persistence still incomplete).
+- Full Milestone 4 backend hardening: PostgreSQL, auth/org ownership, audit logs, retention/config management, worker queue.
 - Applying proposed patches to a repository.
-- Executing generated code or running project tests.
-- An isolated execution sandbox.
+- Isolated verification runner / executing repository tests in sandbox.
 - Automatic pull-request creation or merging.
 
 **Verification honesty:** model output and heuristic findings are not execution evidence. Until an isolated runner actually executes checks and captures their results, verification remains **NOT RUN**.

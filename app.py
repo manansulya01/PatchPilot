@@ -11,12 +11,26 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from pydantic import BaseModel, Field, SecretStr
 
+from core.db import init_db
+from core.scan_service import run_repository_scan
+from core.store import (
+    create_repository,
+    create_scan,
+    delete_repository,
+    get_dashboard_summary,
+    get_finding,
+    get_repository,
+    get_scan,
+    list_findings,
+    list_repositories,
+    list_scans,
+)
 from patch_guard import inspect_patch
 
 load_dotenv()
@@ -27,9 +41,14 @@ STATIC = ROOT / "static"
 app = FastAPI(
     title="PatchPilot",
     description="Evidence-first software maintenance and repair workspace",
-    version="0.2.0",
+    version="0.3.0",
 )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    init_db()
 
 # Credentials are intentionally process-memory-only. Restarting the server clears them.
 _config_lock = RLock()
@@ -405,3 +424,109 @@ Return valid JSON only with keys: verdict (one of REVISE, APPROVE_WITH_CAUTION, 
     except Exception as exc:
         # Avoid returning credentials or request headers in error text.
         raise HTTPException(502, f"Model request failed ({type(exc).__name__}). Check the API endpoint, model ID, and provider access.") from None
+
+# --- Repository intelligence / dashboard API (Milestones 3-4 foundation) ---
+
+
+class RepositoryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    path: str = Field(min_length=1, max_length=2000)
+
+
+class ScanRequest(BaseModel):
+    check_updates: bool = False
+    max_update_checks: int = Field(default=100, ge=1, le=200)
+
+
+@app.get("/api/dashboard")
+def dashboard_summary():
+    return get_dashboard_summary()
+
+
+@app.get("/api/repositories")
+def repositories_list():
+    return {"items": list_repositories()}
+
+
+@app.post("/api/repositories", status_code=201)
+def repositories_create(req: RepositoryCreateRequest):
+    path = Path(req.path).expanduser().resolve()
+    if not path.exists() or not path.is_dir():
+        raise HTTPException(400, "Repository path must point to an existing directory.")
+    name = req.name.strip() or path.name
+    return create_repository(name=name, path=str(path))
+
+
+@app.get("/api/repositories/{repo_id}")
+def repositories_get(repo_id: str):
+    repo = get_repository(repo_id)
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return repo
+
+
+@app.delete("/api/repositories/{repo_id}")
+def repositories_delete(repo_id: str):
+    ok = delete_repository(repo_id)
+    if not ok:
+        raise HTTPException(404, "Repository not found.")
+    return {"ok": True}
+
+
+@app.post("/api/repositories/{repo_id}/scans", status_code=202)
+def repositories_scan(repo_id: str, req: ScanRequest, background_tasks: BackgroundTasks):
+    repo = get_repository(repo_id)
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    scan = create_scan(repo_id)
+    background_tasks.add_task(
+        run_repository_scan,
+        scan["id"],
+        repo["path"],
+        check_updates=req.check_updates,
+        max_update_checks=req.max_update_checks,
+    )
+    return {"scan": scan, "status": "QUEUED"}
+
+
+@app.get("/api/repositories/{repo_id}/scans")
+def repositories_scans(repo_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    repo = get_repository(repo_id)
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return {"items": list_scans(repo_id, limit=limit)}
+
+
+@app.get("/api/scans/{scan_id}")
+def scans_get(scan_id: str):
+    scan = get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Scan not found.")
+    return scan
+
+
+@app.get("/api/repositories/{repo_id}/findings")
+def repositories_findings(
+    repo_id: str,
+    status: str | None = None,
+    severity: str | None = None,
+    category: str | None = None,
+    q: str | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    repo = get_repository(repo_id)
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_findings(repo_id, status=status, severity=severity, category=category, q=q, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/findings/{finding_key:path}")
+def repositories_finding_detail(repo_id: str, finding_key: str):
+    repo = get_repository(repo_id)
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    finding = get_finding(repo_id, finding_key)
+    if not finding:
+        raise HTTPException(404, "Finding not found.")
+    return finding

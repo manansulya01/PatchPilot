@@ -32,7 +32,7 @@ Goal: connect a GitHub repository and produce a trustworthy inventory without ex
 - [x] Add local read-only manifest inventory CLI for Python and Node.js.
 - [x] Improve Python and Node.js manifest/lockfile parsing, workspace/monorepo detection, unsupported/incomplete reporting, and evidence-based dependency scope classification (DIRECT/TRANSITIVE/UNKNOWN only when supported).
 - [ ] Parse supported ecosystems more deeply (broader workspace member expansion, additional lockfile fidelity, and ecosystem-specific edge cases).
-- [ ] Produce a repository inventory and maintenance findings.
+- [x] Produce a local repository inventory and maintenance findings (CLI + API + persisted scans).
 - [ ] Store installation credentials securely; never expose tokens to the browser or logs.
 - [ ] Add tests using fixtures and mocked GitHub responses.
 
