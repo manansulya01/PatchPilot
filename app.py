@@ -11,7 +11,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
@@ -20,16 +20,22 @@ from pydantic import BaseModel, Field, SecretStr
 from core.db import init_db
 from core.scan_service import run_repository_scan
 from core.store import (
+    authenticate_user,
+    create_auth_session,
     create_repository,
     create_scan,
+    create_user,
     delete_repository,
     get_dashboard_summary,
     get_finding,
     get_repository,
     get_scan,
+    get_user_by_token,
     list_findings,
     list_repositories,
     list_scans,
+    record_audit_event,
+    revoke_token,
 )
 from patch_guard import inspect_patch
 
@@ -425,6 +431,73 @@ Return valid JSON only with keys: verdict (one of REVISE, APPROVE_WITH_CAUTION, 
         # Avoid returning credentials or request headers in error text.
         raise HTTPException(502, f"Model request failed ({type(exc).__name__}). Check the API endpoint, model ID, and provider access.") from None
 
+# --- Auth ---
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=200)
+
+
+def _bearer_token(request: Request) -> str | None:
+    auth = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth and auth.lower().startswith("bearer "):
+        return auth.split(" ", 1)[1].strip()
+    return None
+
+
+def get_current_user(request: Request) -> dict:
+    token = _bearer_token(request)
+    user = get_user_by_token(token) if token else None
+    if not user:
+        raise HTTPException(401, "Authentication required.")
+    return user
+
+
+@app.post("/api/auth/register", status_code=201)
+def auth_register(req: RegisterRequest, request: Request):
+    try:
+        from core.store import list_users_count
+        role = "admin" if list_users_count() == 0 else "user"
+    except Exception:
+        role = "user"
+    try:
+        user = create_user(req.email, req.password, role=role)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    token_data = create_auth_session(user["id"])
+    record_audit_event("auth.register", "user", user["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None)
+    return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
+
+
+@app.post("/api/auth/login")
+def auth_login(req: LoginRequest, request: Request):
+    user = authenticate_user(req.email, req.password)
+    if not user:
+        raise HTTPException(401, "Invalid email or password.")
+    token_data = create_auth_session(user["id"])
+    record_audit_event("auth.login", "user", user["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None)
+    return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    token = _bearer_token(request)
+    if token:
+        revoke_token(token)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(user: dict = Depends(get_current_user)):
+    return {"user": user}
+
+
 # --- Repository intelligence / dashboard API (Milestones 3-4 foundation) ---
 
 
@@ -439,46 +512,50 @@ class ScanRequest(BaseModel):
 
 
 @app.get("/api/dashboard")
-def dashboard_summary():
-    return get_dashboard_summary()
+def dashboard_summary(user: dict = Depends(get_current_user)):
+    return get_dashboard_summary(owner_id=user["id"])
 
 
 @app.get("/api/repositories")
-def repositories_list():
-    return {"items": list_repositories()}
+def repositories_list(user: dict = Depends(get_current_user)):
+    return {"items": list_repositories(owner_id=user["id"])}
 
 
 @app.post("/api/repositories", status_code=201)
-def repositories_create(req: RepositoryCreateRequest):
+def repositories_create(req: RepositoryCreateRequest, request: Request, user: dict = Depends(get_current_user)):
     path = Path(req.path).expanduser().resolve()
     if not path.exists() or not path.is_dir():
         raise HTTPException(400, "Repository path must point to an existing directory.")
     name = req.name.strip() or path.name
-    return create_repository(name=name, path=str(path))
+    repo = create_repository(name=name, path=str(path), owner_id=user["id"])
+    record_audit_event("repository.create", "repository", repo["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None, detail={"path": str(path)})
+    return repo
 
 
 @app.get("/api/repositories/{repo_id}")
-def repositories_get(repo_id: str):
-    repo = get_repository(repo_id)
+def repositories_get(repo_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     return repo
 
 
 @app.delete("/api/repositories/{repo_id}")
-def repositories_delete(repo_id: str):
-    ok = delete_repository(repo_id)
+def repositories_delete(repo_id: str, request: Request, user: dict = Depends(get_current_user)):
+    ok = delete_repository(repo_id, owner_id=user["id"])
     if not ok:
         raise HTTPException(404, "Repository not found.")
+    record_audit_event("repository.delete", "repository", repo_id, actor_user_id=user["id"], ip_address=request.client.host if request.client else None)
     return {"ok": True}
 
 
 @app.post("/api/repositories/{repo_id}/scans", status_code=202)
-def repositories_scan(repo_id: str, req: ScanRequest, background_tasks: BackgroundTasks):
-    repo = get_repository(repo_id)
+def repositories_scan(repo_id: str, req: ScanRequest, background_tasks: BackgroundTasks, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     scan = create_scan(repo_id)
+    record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None, detail={"repository_id": repo_id})
     background_tasks.add_task(
         run_repository_scan,
         scan["id"],
@@ -490,17 +567,20 @@ def repositories_scan(repo_id: str, req: ScanRequest, background_tasks: Backgrou
 
 
 @app.get("/api/repositories/{repo_id}/scans")
-def repositories_scans(repo_id: str, limit: int = Query(default=20, ge=1, le=100)):
-    repo = get_repository(repo_id)
+def repositories_scans(repo_id: str, limit: int = Query(default=20, ge=1, le=100), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     return {"items": list_scans(repo_id, limit=limit)}
 
 
 @app.get("/api/scans/{scan_id}")
-def scans_get(scan_id: str):
+def scans_get(scan_id: str, user: dict = Depends(get_current_user)):
     scan = get_scan(scan_id)
     if not scan:
+        raise HTTPException(404, "Scan not found.")
+    repo = get_repository(scan["repository_id"], owner_id=user["id"])
+    if not repo:
         raise HTTPException(404, "Scan not found.")
     return scan
 
@@ -514,16 +594,17 @@ def repositories_findings(
     q: str | None = None,
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    user: dict = Depends(get_current_user),
 ):
-    repo = get_repository(repo_id)
+    repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     return list_findings(repo_id, status=status, severity=severity, category=category, q=q, limit=limit, offset=offset)
 
 
 @app.get("/api/repositories/{repo_id}/findings/{finding_key:path}")
-def repositories_finding_detail(repo_id: str, finding_key: str):
-    repo = get_repository(repo_id)
+def repositories_finding_detail(repo_id: str, finding_key: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     finding = get_finding(repo_id, finding_key)

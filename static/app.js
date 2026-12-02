@@ -8,6 +8,8 @@ let lastReport = null;
 let toastTimer = null;
 let currentRepoId = null;
 let currentRepo = null;
+let authToken = localStorage.getItem("patchpilot_token") || "";
+let authUser = null;
 
 function toast(message, isError = false) {
   const node = $("toast");
@@ -25,12 +27,64 @@ function fmtDate(value) {
   try { return new Date(value).toLocaleString(); } catch { return String(value); }
 }
 async function api(path, options = {}) {
-  const res = await fetch(path, {headers: {"Content-Type": "application/json", ...(options.headers || {})}, ...options});
+  const headers = {"Content-Type": "application/json", ...(options.headers || {})};
+  if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
+  const res = await fetch(path, {headers, ...options});
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = {raw: text}; }
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+    showAuthGate();
+  }
   if (!res.ok) throw new Error((data && (data.detail || data.message)) || `Request failed (${res.status})`);
   return data;
+}
+
+function showAuthGate() {
+  const gate = $("auth-gate");
+  if (gate) gate.classList.remove("hidden");
+}
+function hideAuthGate() {
+  const gate = $("auth-gate");
+  if (gate) gate.classList.add("hidden");
+}
+async function refreshAuth() {
+  if (!authToken) { showAuthGate(); return false; }
+  try {
+    const data = await api("/api/auth/me");
+    authUser = data.user;
+    hideAuthGate();
+    const el = $("auth-user-label");
+    if (el) el.textContent = authUser.email;
+    return true;
+  } catch {
+    authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+    showAuthGate();
+    return false;
+  }
+}
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const mode = $("auth-mode").value;
+  const email = $("auth-email").value.trim();
+  const password = $("auth-password").value;
+  const msg = $("auth-message");
+  msg.textContent = ""; msg.classList.remove("error");
+  try {
+    const data = await api(`/api/auth/${mode}`, {method:"POST", body: JSON.stringify({email, password})});
+    authToken = data.token; authUser = data.user;
+    localStorage.setItem("patchpilot_token", authToken);
+    hideAuthGate();
+    const el = $("auth-user-label"); if (el) el.textContent = authUser.email;
+    toast(mode === "register" ? "Account created." : "Signed in.");
+    loadDashboard();
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+async function logout() {
+  try { await api("/api/auth/logout", {method:"POST"}); } catch {}
+  authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+  showAuthGate();
 }
 
 /* Navigation */
@@ -452,6 +506,8 @@ $("copy-patch").addEventListener("click", () => copyText($("patch-text").textCon
 $("copy-test").addEventListener("click", () => copyText($("test-text").textContent, "Test"));
 $("export-report").addEventListener("click", exportReport);
 $("new-run").addEventListener("click", () => { showResultView("empty"); $("bug-description").focus(); });
+$("auth-form").addEventListener("submit", handleAuthSubmit);
+$("logout-btn").addEventListener("click", logout);
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); showView("workspace-view"); loadExample(); $("bug-description").focus(); }
   if (event.key === "Escape") closeSettings();
@@ -459,4 +515,4 @@ document.addEventListener("keydown", (event) => {
 
 updateEditorMeta();
 refreshConfig();
-loadDashboard();
+refreshAuth().then((ok) => { if (ok) loadDashboard(); });

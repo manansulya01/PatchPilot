@@ -93,3 +93,19 @@
   - Finding dismissal/snooze/repair workflows not implemented.
 - Next milestone:
   - Complete remaining Milestone 4 backend/persistence requirements, then Milestone 5 GitHub integration.
+
+
+## Milestone 4 (in progress) - Backend and persistence hardening (partial checkpoint)
+
+- Date: 2026-12-02 (local development)
+- Milestone name: Milestone 4 (partial)
+- Implemented features:
+  - SQLAlchemy-based persistence layer with SQLite default and `PATCHPILOT_DATABASE_URL`/`DATABASE_URL` PostgreSQL compatibility (sqlite fallback), with schema creation via `Base.metadata.create_all` (Alembic migration files not yet added).
+  - Auth: local user model, PBKDF2 password hashing, bearer sessions, register/login/logout/me endpoints, audit events for auth/repo/scan actions.
+  - Authorization: repository ownership enforced; dashboard and repository endpoints scoped by authenticated user; API tests updated for auth and user isolation.
+  - Frontend auth gate added (login/register, token stored in localStorage, Authorization header usage).
+- Files changed (key): `core/db.py`, `core/models.py`, `core/store.py`, `app.py`, `requirements.txt`, `static/app.js`, `static/index.html`, `tests/conftest.py`, `tests/test_repository_api.py`.
+- Tests executed: `node --check static/app.js`, `python -m compileall ...`, `python -m pytest -q`.
+- Test results: 83 passed, 3 warnings.
+- Known gaps (remaining Milestone 4 items): full Alembic migration setup + migration tests, structured config module, retention config, expanded audit coverage, backup/recovery docs, API docs (OpenAPI enhancements), and further security hardening.
+- Next step: add Alembic baseline migrations and continue through remaining Milestone 4 items, then Milestone 5 GitHub integration.

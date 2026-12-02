@@ -33,6 +33,7 @@
           <span class="connection-copy"><strong id="connection-title">Demo mode</strong><small id="connection-subtitle">No API key needed</small></span>
           <span class="chevron">↗</span>
         </button>
+        <div class="auth-mini"><span id="auth-user-label" class="muted-text"></span><button class="text-button" id="logout-btn">Sign out</button></div>
         <div class="sidebar-foot">BUILT FOR DEVELOPERS <span>·</span> v0.3</div>
       </div>
     </aside>
@@ -219,6 +220,20 @@
         <div class="modal-warning"><span>ⓘ</span><p>Live mode sends your bug report and source code to the configured provider. Use a provider you trust. For local model servers, use their local API endpoint. Never commit credentials.</p></div>
         <div class="modal-actions"><button type="button" id="clear-settings" class="secondary-button">Clear connection</button><button type="button" id="test-connection" class="secondary-button">Test live call</button><button type="submit" id="save-settings" class="primary-button">Save connection <span>→</span></button></div>
         <p id="settings-message" class="settings-message" role="status"></p>
+      </form>
+    </div>
+  </div>
+  <div class="modal-backdrop hidden" id="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="modal">
+      <div class="modal-head"><div><span class="eyebrow">ACCOUNT</span><h2 id="auth-title">Sign in to PatchPilot</h2></div></div>
+      <p class="modal-intro">Authentication is required for repository intelligence. The first registered user becomes admin on this local instance.</p>
+      <form id="auth-form">
+        <label for="auth-mode">ACTION</label>
+        <select id="auth-mode"><option value="login">Sign in</option><option value="register">Create account</option></select>
+        <label for="auth-email">EMAIL</label><input id="auth-email" type="email" autocomplete="username" required>
+        <label for="auth-password">PASSWORD</label><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required>
+        <div class="modal-actions"><button type="submit" class="primary-button">Continue</button></div>
+        <p id="auth-message" class="settings-message" role="status"></p>
       </form>
     </div>
   </div>

@@ -1,348 +1,447 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
+import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .db import db_session
+from sqlalchemy import Select, case, func, select
+
+from .db import db_session, ensure_db
+from .models import AuditEvent, AuthSession, Finding, Repository, Scan, User
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def _json_dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-
-
-def _json_loads(value: str | None, default: Any) -> Any:
-    if not value:
-        return default
-    try:
-        return json.loads(value)
-    except json.JSONDecodeError:
-        return default
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
 
 
-def create_repository(name: str, path: str, db_path: str | Path | None = None) -> dict[str, Any]:
+def _dt(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return "pbkdf2_sha256$200000$" + salt.hex() + "$" + dk.hex()
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, iterations, salt_hex, hash_hex = stored.split("$", 3)
+        if scheme != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), int(iterations))
+        return hmac.compare_digest(dk.hex(), hash_hex)
+    except Exception:
+        return False
+
+
+# --- Auth / users ---
+
+def list_users_count(db_path: str | Path | None = None) -> int:
+    with db_session(db_path) as session:
+        return int(session.scalar(select(func.count()).select_from(User)) or 0)
+
+
+def create_user(email: str, password: str, role: str = "user", db_path: str | Path | None = None) -> dict[str, Any]:
+    email_n = email.strip().lower()
+    if not email_n or "@" not in email_n:
+        raise ValueError("Valid email is required.")
+    if len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    with db_session(db_path) as session:
+        existing = session.scalar(select(User).where(User.email == email_n))
+        if existing:
+            raise ValueError("Email already registered.")
+        user = User(id=_new_id("usr"), email=email_n, password_hash=_hash_password(password), role=role)
+        session.add(user)
+        session.flush()
+        return _user_dict(user)
+
+
+def authenticate_user(email: str, password: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    email_n = email.strip().lower()
+    with db_session(db_path) as session:
+        user = session.scalar(select(User).where(User.email == email_n, User.is_active == True))  # noqa: E712
+        if not user or not verify_password(password, user.password_hash):
+            return None
+        return _user_dict(user)
+
+
+def create_auth_session(user_id: str, ttl_hours: int = 24 * 7, db_path: str | Path | None = None) -> dict[str, Any]:
+    token = secrets.token_urlsafe(48)
+    now = _now()
+    with db_session(db_path) as session:
+        user = session.get(User, user_id)
+        if not user or not user.is_active:
+            raise KeyError("User not found")
+        rec = AuthSession(
+            id=_new_id("sess"),
+            user_id=user_id,
+            token_hash=_hash_token(token),
+            created_at=now,
+            expires_at=now + timedelta(hours=ttl_hours),
+        )
+        session.add(rec)
+    return {"token": token, "expires_at": rec.expires_at.isoformat(), "user_id": user_id}
+
+
+def get_user_by_token(token: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    if not token:
+        return None
+    token_hash = _hash_token(token)
+    now = _now()
+    with db_session(db_path) as session:
+        rec = session.scalar(select(AuthSession).where(AuthSession.token_hash == token_hash))
+        expires_at = _as_utc(rec.expires_at) if rec else None
+        if not rec or rec.revoked_at is not None or (expires_at and expires_at <= now):
+            return None
+        user = session.get(User, rec.user_id)
+        if not user or not user.is_active:
+            return None
+        return _user_dict(user)
+
+
+def revoke_token(token: str, db_path: str | Path | None = None) -> bool:
+    token_hash = _hash_token(token)
+    with db_session(db_path) as session:
+        rec = session.scalar(select(AuthSession).where(AuthSession.token_hash == token_hash))
+        if not rec:
+            return False
+        rec.revoked_at = _now()
+        return True
+
+
+def _user_dict(user: User) -> dict[str, Any]:
+    return {"id": user.id, "email": user.email, "role": user.role, "is_active": user.is_active, "created_at": _dt(user.created_at)}
+
+
+# --- Audit ---
+
+def record_audit_event(
+    action: str,
+    resource_type: str,
+    resource_id: str | None = None,
+    actor_user_id: str | None = None,
+    detail: dict[str, Any] | None = None,
+    ip_address: str | None = None,
+    db_path: str | Path | None = None,
+) -> None:
+    with db_session(db_path) as session:
+        session.add(AuditEvent(
+            id=_new_id("aud"),
+            actor_user_id=actor_user_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            detail_json=detail or {},
+            ip_address=ip_address,
+        ))
+
+
+# --- Repositories ---
+
+def create_repository(name: str, path: str, owner_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
     repo_path = str(Path(path).expanduser().resolve())
     now = _now()
-    repo_id = _new_id("repo")
-    with db_session(db_path) as conn:
-        conn.execute(
-            "INSERT INTO repositories(id,name,path,created_at,updated_at,metadata_json) VALUES (?,?,?,?,?,?)",
-            (repo_id, name, repo_path, now, now, "{}"),
-        )
-    return get_repository(repo_id, db_path=db_path)  # type: ignore[return-value]
+    with db_session(db_path) as session:
+        owner = session.get(User, owner_id)
+        if not owner:
+            raise KeyError("Owner not found")
+        repo = Repository(id=_new_id("repo"), owner_id=owner_id, name=name, path=repo_path, created_at=now, updated_at=now, metadata_json={})
+        session.add(repo)
+        session.flush()
+        return _repo_dict(repo)
 
 
-def list_repositories(db_path: str | Path | None = None) -> list[dict[str, Any]]:
-    with db_session(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM repositories ORDER BY updated_at DESC, created_at DESC"
-        ).fetchall()
-    return [_repo_row(r) for r in rows]
+def list_repositories(owner_id: str | None = None, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    with db_session(db_path) as session:
+        stmt = select(Repository).order_by(Repository.updated_at.desc(), Repository.created_at.desc())
+        if owner_id:
+            stmt = stmt.where(Repository.owner_id == owner_id)
+        rows = session.scalars(stmt).all()
+        return [_repo_dict(r) for r in rows]
 
 
-def get_repository(repo_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
-    with db_session(db_path) as conn:
-        row = conn.execute("SELECT * FROM repositories WHERE id = ?", (repo_id,)).fetchone()
-    return _repo_row(row) if row else None
+def get_repository(repo_id: str, owner_id: str | None = None, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        repo = session.get(Repository, repo_id)
+        if not repo:
+            return None
+        if owner_id and repo.owner_id != owner_id:
+            return None
+        return _repo_dict(repo)
 
 
-def delete_repository(repo_id: str, db_path: str | Path | None = None) -> bool:
-    with db_session(db_path) as conn:
-        cur = conn.execute("DELETE FROM repositories WHERE id = ?", (repo_id,))
-        return cur.rowcount > 0
+def delete_repository(repo_id: str, owner_id: str | None = None, db_path: str | Path | None = None) -> bool:
+    with db_session(db_path) as session:
+        repo = session.get(Repository, repo_id)
+        if not repo:
+            return False
+        if owner_id and repo.owner_id != owner_id:
+            return False
+        session.delete(repo)
+        return True
 
 
-def _repo_row(row: Any) -> dict[str, Any]:
+def _repo_dict(r: Repository) -> dict[str, Any]:
     return {
-        "id": row["id"],
-        "name": row["name"],
-        "path": row["path"],
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-        "last_scanned_at": row["last_scanned_at"],
-        "last_scan_id": row["last_scan_id"],
-        "metadata": _json_loads(row["metadata_json"], {}),
+        "id": r.id, "owner_id": r.owner_id, "name": r.name, "path": r.path,
+        "created_at": _dt(r.created_at), "updated_at": _dt(r.updated_at),
+        "last_scanned_at": _dt(r.last_scanned_at), "last_scan_id": r.last_scan_id,
+        "metadata": r.metadata_json or {},
     }
 
 
+# --- Scans ---
+
 def create_scan(repository_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
-    scan_id = _new_id("scan")
-    now = _now()
-    with db_session(db_path) as conn:
-        repo = conn.execute("SELECT id FROM repositories WHERE id = ?", (repository_id,)).fetchone()
+    with db_session(db_path) as session:
+        repo = session.get(Repository, repository_id)
         if not repo:
             raise KeyError("Repository not found")
-        conn.execute(
-            "INSERT INTO scans(id,repository_id,status,started_at,inventory_json,findings_summary_json) VALUES (?,?,?,?,?,?)",
-            (scan_id, repository_id, "RUNNING", now, "{}", "{}"),
-        )
-    return get_scan(scan_id, db_path=db_path)  # type: ignore[return-value]
+        scan = Scan(id=_new_id("scan"), repository_id=repository_id, status="QUEUED", started_at=_now(), inventory_json={}, findings_summary_json={})
+        session.add(scan)
+        session.flush()
+        return _scan_dict(scan)
 
 
-def complete_scan(
-    scan_id: str,
-    *,
-    inventory: dict[str, Any],
-    findings_report: dict[str, Any],
-    db_path: str | Path | None = None,
-) -> dict[str, Any]:
+def mark_scan_running(scan_id: str, db_path: str | Path | None = None) -> None:
+    with db_session(db_path) as session:
+        scan = session.get(Scan, scan_id)
+        if scan:
+            scan.status = "RUNNING"
+
+
+def complete_scan(scan_id: str, *, inventory: dict[str, Any], findings_report: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
     now = _now()
-    summary = findings_report.get("summary", {})
-    with db_session(db_path) as conn:
-        scan = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    with db_session(db_path) as session:
+        scan = session.get(Scan, scan_id)
         if not scan:
             raise KeyError("Scan not found")
-        conn.execute(
-            "UPDATE scans SET status=?, completed_at=?, files_inspected=?, truncated=?, inventory_json=?, findings_summary_json=?, error=NULL WHERE id=?",
-            (
-                "COMPLETED",
-                now,
-                int(inventory.get("files_inspected", 0)),
-                1 if inventory.get("truncated") else 0,
-                _json_dumps(inventory),
-                _json_dumps(summary),
-                scan_id,
-            ),
-        )
-        conn.execute(
-            "UPDATE repositories SET last_scanned_at=?, last_scan_id=?, updated_at=? WHERE id=?",
-            (now, scan_id, now, scan["repository_id"]),
-        )
-        _upsert_findings(conn, scan["repository_id"], scan_id, findings_report.get("findings", []), now)
-    return get_scan(scan_id, db_path=db_path)  # type: ignore[return-value]
+        repo = session.get(Repository, scan.repository_id)
+        scan.status = "COMPLETED"
+        scan.completed_at = now
+        scan.files_inspected = int(inventory.get("files_inspected", 0))
+        scan.truncated = bool(inventory.get("truncated"))
+        scan.inventory_json = inventory
+        scan.findings_summary_json = findings_report.get("summary", {})
+        scan.error = None
+        if repo:
+            repo.last_scanned_at = now
+            repo.last_scan_id = scan_id
+            repo.updated_at = now
+        _upsert_findings(session, scan.repository_id, scan_id, findings_report.get("findings", []), now)
+        session.flush()
+        return _scan_dict(scan)
 
 
 def fail_scan(scan_id: str, error: str, db_path: str | Path | None = None) -> dict[str, Any]:
     now = _now()
-    with db_session(db_path) as conn:
-        scan = conn.execute("SELECT * FROM scans WHERE id = ?", (scan_id,)).fetchone()
+    with db_session(db_path) as session:
+        scan = session.get(Scan, scan_id)
         if not scan:
             raise KeyError("Scan not found")
-        conn.execute(
-            "UPDATE scans SET status=?, completed_at=?, error=? WHERE id=?",
-            ("FAILED", now, str(error)[:2000], scan_id),
-        )
-        conn.execute("UPDATE repositories SET updated_at=? WHERE id=?", (now, scan["repository_id"]))
-    return get_scan(scan_id, db_path=db_path)  # type: ignore[return-value]
+        scan.status = "FAILED"
+        scan.completed_at = now
+        scan.error = str(error)[:2000]
+        repo = session.get(Repository, scan.repository_id)
+        if repo:
+            repo.updated_at = now
+        session.flush()
+        return _scan_dict(scan)
 
 
-def _upsert_findings(conn: Any, repository_id: str, scan_id: str, findings: list[dict[str, Any]], now: str) -> None:
+def _upsert_findings(session, repository_id: str, scan_id: str, findings: list[dict[str, Any]], now: datetime) -> None:
     seen_keys: set[str] = set()
     for f in findings:
         key = str(f.get("finding_id") or "")
         if not key:
             continue
         seen_keys.add(key)
-        existing = conn.execute(
-            "SELECT id, first_detected_at, status FROM findings WHERE repository_id=? AND finding_key=?",
-            (repository_id, key),
-        ).fetchone()
-        evidence_json = _json_dumps(f.get("evidence", []))
-        source_files_json = _json_dumps(f.get("source_files", []))
-        advisory_ids_json = _json_dumps(f.get("advisory_ids", []))
-        tags_json = _json_dumps(f.get("tags", []))
-        raw_json = _json_dumps(f)
+        existing = session.scalar(select(Finding).where(Finding.repository_id == repository_id, Finding.finding_key == key))
         status = "OPEN"
         first_detected = now
         if existing:
-            first_detected = existing["first_detected_at"]
-            # preserve dismissed; reopen resolved findings when detected again
-            prev_status = existing["status"]
-            status = "DISMISSED" if prev_status == "DISMISSED" else "OPEN"
-            conn.execute(
-                """UPDATE findings SET category=?, title=?, description=?, affected_component=?, ecosystem=?,
-                   installed_version=?, target_version=?, severity=?, confidence=?, evidence_json=?, source_files_json=?,
-                   explanation=?, recommended_action=?, verification_status=?, last_detected_at=?, status=?,
-                   advisory_ids_json=?, tags_json=?, latest_scan_id=?, raw_json=?
-                   WHERE repository_id=? AND finding_key=?""",
-                (
-                    f.get("category"), f.get("title"), f.get("description"), f.get("affected_component"),
-                    f.get("ecosystem"), f.get("installed_version"), f.get("target_version"),
-                    f.get("severity"), f.get("confidence"), evidence_json, source_files_json,
-                    f.get("explanation", ""), f.get("recommended_action", ""), f.get("verification_status", "NOT_RUN"),
-                    now, status, advisory_ids_json, tags_json, scan_id, raw_json,
-                    repository_id, key,
-                ),
-            )
+            first_detected = existing.first_detected_at
+            status = "DISMISSED" if existing.status == "DISMISSED" else "OPEN"
+            existing.category = f.get("category", existing.category)
+            existing.title = f.get("title", existing.title)
+            existing.description = f.get("description", existing.description)
+            existing.affected_component = f.get("affected_component", existing.affected_component)
+            existing.ecosystem = f.get("ecosystem")
+            existing.installed_version = f.get("installed_version")
+            existing.target_version = f.get("target_version")
+            existing.severity = f.get("severity", existing.severity)
+            existing.confidence = f.get("confidence", existing.confidence)
+            existing.evidence_json = f.get("evidence", [])
+            existing.source_files_json = f.get("source_files", [])
+            existing.explanation = f.get("explanation", "")
+            existing.recommended_action = f.get("recommended_action", "")
+            existing.verification_status = f.get("verification_status", "NOT_RUN")
+            existing.last_detected_at = now
+            existing.status = status
+            existing.advisory_ids_json = f.get("advisory_ids", [])
+            existing.tags_json = f.get("tags", [])
+            existing.latest_scan_id = scan_id
+            existing.raw_json = f
         else:
-            conn.execute(
-                """INSERT INTO findings(id,repository_id,finding_key,category,title,description,affected_component,ecosystem,
-                   installed_version,target_version,severity,confidence,evidence_json,source_files_json,explanation,
-                   recommended_action,verification_status,first_detected_at,last_detected_at,status,advisory_ids_json,
-                   tags_json,latest_scan_id,raw_json)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    _new_id("fnd"), repository_id, key, f.get("category"), f.get("title"), f.get("description"),
-                    f.get("affected_component"), f.get("ecosystem"), f.get("installed_version"), f.get("target_version"),
-                    f.get("severity"), f.get("confidence"), evidence_json, source_files_json,
-                    f.get("explanation", ""), f.get("recommended_action", ""), f.get("verification_status", "NOT_RUN"),
-                    first_detected, now, status, advisory_ids_json, tags_json, scan_id, raw_json,
-                ),
-            )
-    # Mark previously OPEN findings not seen in this scan as RESOLVED
-    if seen_keys:
-        placeholders = ",".join("?" for _ in seen_keys)
-        params = [now, scan_id, repository_id, *seen_keys]
-        conn.execute(
-            f"UPDATE findings SET status='RESOLVED', last_detected_at=?, latest_scan_id=? WHERE repository_id=? AND status='OPEN' AND finding_key NOT IN ({placeholders})",
-            params,
-        )
-    else:
-        conn.execute(
-            "UPDATE findings SET status='RESOLVED', last_detected_at=?, latest_scan_id=? WHERE repository_id=? AND status='OPEN'",
-            (now, scan_id, repository_id),
-        )
+            session.add(Finding(
+                id=_new_id("fnd"), repository_id=repository_id, finding_key=key,
+                category=f.get("category", "MAINTENANCE_RISK"), title=f.get("title", ""),
+                description=f.get("description", ""), affected_component=f.get("affected_component", ""),
+                ecosystem=f.get("ecosystem"), installed_version=f.get("installed_version"),
+                target_version=f.get("target_version"), severity=f.get("severity", "INFO"),
+                confidence=f.get("confidence", "LOW"), evidence_json=f.get("evidence", []),
+                source_files_json=f.get("source_files", []), explanation=f.get("explanation", ""),
+                recommended_action=f.get("recommended_action", ""), verification_status=f.get("verification_status", "NOT_RUN"),
+                first_detected_at=first_detected, last_detected_at=now, status=status,
+                advisory_ids_json=f.get("advisory_ids", []), tags_json=f.get("tags", []),
+                latest_scan_id=scan_id, raw_json=f,
+            ))
+
+    open_findings = session.scalars(select(Finding).where(Finding.repository_id == repository_id, Finding.status == "OPEN")).all()
+    for f in open_findings:
+        if f.finding_key not in seen_keys:
+            f.status = "RESOLVED"
+            f.last_detected_at = now
+            f.latest_scan_id = scan_id
 
 
 def list_scans(repository_id: str, limit: int = 20, db_path: str | Path | None = None) -> list[dict[str, Any]]:
-    with db_session(db_path) as conn:
-        rows = conn.execute(
-            "SELECT * FROM scans WHERE repository_id=? ORDER BY started_at DESC LIMIT ?",
-            (repository_id, max(1, min(limit, 100))),
-        ).fetchall()
-    return [_scan_row(r) for r in rows]
+    with db_session(db_path) as session:
+        rows = session.scalars(
+            select(Scan).where(Scan.repository_id == repository_id).order_by(Scan.started_at.desc()).limit(max(1, min(limit, 100)))
+        ).all()
+        return [_scan_dict(r) for r in rows]
 
 
 def get_scan(scan_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
-    with db_session(db_path) as conn:
-        row = conn.execute("SELECT * FROM scans WHERE id=?", (scan_id,)).fetchone()
-    return _scan_row(row) if row else None
+    with db_session(db_path) as session:
+        row = session.get(Scan, scan_id)
+        return _scan_dict(row) if row else None
 
 
-def _scan_row(row: Any) -> dict[str, Any]:
+def _scan_dict(r: Scan) -> dict[str, Any]:
     return {
-        "id": row["id"],
-        "repository_id": row["repository_id"],
-        "status": row["status"],
-        "started_at": row["started_at"],
-        "completed_at": row["completed_at"],
-        "files_inspected": row["files_inspected"],
-        "truncated": bool(row["truncated"]),
-        "inventory": _json_loads(row["inventory_json"], {}),
-        "findings_summary": _json_loads(row["findings_summary_json"], {}),
-        "error": row["error"],
+        "id": r.id, "repository_id": r.repository_id, "status": r.status,
+        "started_at": _dt(r.started_at), "completed_at": _dt(r.completed_at),
+        "files_inspected": r.files_inspected, "truncated": bool(r.truncated),
+        "inventory": r.inventory_json or {}, "findings_summary": r.findings_summary_json or {},
+        "error": r.error,
     }
 
 
+# --- Findings ---
+
 def list_findings(
-    repository_id: str,
-    *,
-    status: str | None = None,
-    severity: str | None = None,
-    category: str | None = None,
-    q: str | None = None,
-    limit: int = 100,
-    offset: int = 0,
-    db_path: str | Path | None = None,
+    repository_id: str, *, status: str | None = None, severity: str | None = None, category: str | None = None,
+    q: str | None = None, limit: int = 100, offset: int = 0, db_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    where = ["repository_id=?"]
-    params: list[Any] = [repository_id]
+    with db_session(db_path) as session:
+        stmt = select(Finding).where(Finding.repository_id == repository_id)
+        stmt = _apply_finding_filters(stmt, status=status, severity=severity, category=category, q=q)
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = session.scalar(count_stmt) or 0
+        severity_order = case(
+            (Finding.severity == "CRITICAL", 0),
+            (Finding.severity == "HIGH", 1),
+            (Finding.severity == "MEDIUM", 2),
+            (Finding.severity == "LOW", 3),
+            (Finding.severity == "INFO", 4),
+            else_=5,
+        )
+        stmt = stmt.order_by(severity_order, Finding.last_detected_at.desc()).limit(max(1, min(limit, 200))).offset(max(0, offset))
+        rows = session.scalars(stmt).all()
+        return {"total": total, "limit": limit, "offset": offset, "items": [_finding_dict(r) for r in rows]}
+
+
+def _apply_finding_filters(stmt: Select, *, status=None, severity=None, category=None, q=None):
     if status:
-        where.append("status=?")
-        params.append(status)
+        stmt = stmt.where(Finding.status == status)
     if severity:
-        where.append("severity=?")
-        params.append(severity)
+        stmt = stmt.where(Finding.severity == severity)
     if category:
-        where.append("category=?")
-        params.append(category)
+        stmt = stmt.where(Finding.category == category)
     if q:
-        where.append("(title LIKE ? OR description LIKE ? OR affected_component LIKE ?)")
         like = f"%{q}%"
-        params.extend([like, like, like])
-    where_sql = " AND ".join(where)
-    with db_session(db_path) as conn:
-        total = conn.execute(f"SELECT COUNT(*) AS c FROM findings WHERE {where_sql}", params).fetchone()["c"]
-        rows = conn.execute(
-            f"""SELECT * FROM findings WHERE {where_sql}
-                ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END,
-                         last_detected_at DESC
-                LIMIT ? OFFSET ?""",
-            [*params, max(1, min(limit, 200)), max(0, offset)],
-        ).fetchall()
-    return {"total": total, "limit": limit, "offset": offset, "items": [_finding_row(r) for r in rows]}
+        stmt = stmt.where((Finding.title.ilike(like)) | (Finding.description.ilike(like)) | (Finding.affected_component.ilike(like)))
+    return stmt
 
 
 def get_finding(repository_id: str, finding_key: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
-    with db_session(db_path) as conn:
-        row = conn.execute(
-            "SELECT * FROM findings WHERE repository_id=? AND finding_key=?",
-            (repository_id, finding_key),
-        ).fetchone()
-    return _finding_row(row) if row else None
+    with db_session(db_path) as session:
+        row = session.scalar(select(Finding).where(Finding.repository_id == repository_id, Finding.finding_key == finding_key))
+        return _finding_dict(row) if row else None
 
 
-def get_dashboard_summary(db_path: str | Path | None = None) -> dict[str, Any]:
-    with db_session(db_path) as conn:
-        repos = conn.execute("SELECT COUNT(*) AS c FROM repositories").fetchone()["c"]
-        scans = conn.execute("SELECT COUNT(*) AS c FROM scans").fetchone()["c"]
-        open_findings = conn.execute("SELECT COUNT(*) AS c FROM findings WHERE status='OPEN'").fetchone()["c"]
-        resolved_findings = conn.execute("SELECT COUNT(*) AS c FROM findings WHERE status='RESOLVED'").fetchone()["c"]
-        by_severity_rows = conn.execute(
-            "SELECT severity, COUNT(*) AS c FROM findings WHERE status='OPEN' GROUP BY severity"
-        ).fetchall()
-        by_severity = {r["severity"]: r["c"] for r in by_severity_rows}
-        for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]:
-            by_severity.setdefault(sev, 0)
-        recent_scans = conn.execute(
-            """SELECT s.id, s.repository_id, r.name AS repository_name, s.status, s.started_at, s.completed_at, s.findings_summary_json
-               FROM scans s JOIN repositories r ON r.id=s.repository_id
-               ORDER BY s.started_at DESC LIMIT 10"""
-        ).fetchall()
+def _finding_dict(r: Finding) -> dict[str, Any]:
     return {
-        "repositories": repos,
-        "scans": scans,
-        "open_findings": open_findings,
-        "resolved_findings": resolved_findings,
-        "open_by_severity": by_severity,
-        "recent_scans": [
-            {
-                "id": r["id"],
-                "repository_id": r["repository_id"],
-                "repository_name": r["repository_name"],
-                "status": r["status"],
-                "started_at": r["started_at"],
-                "completed_at": r["completed_at"],
-                "findings_summary": _json_loads(r["findings_summary_json"], {}),
-            }
-            for r in recent_scans
-        ],
+        "id": r.id, "repository_id": r.repository_id, "finding_key": r.finding_key,
+        "category": r.category, "title": r.title, "description": r.description,
+        "affected_component": r.affected_component, "ecosystem": r.ecosystem,
+        "installed_version": r.installed_version, "target_version": r.target_version,
+        "severity": r.severity, "confidence": r.confidence,
+        "evidence": r.evidence_json or [], "source_files": r.source_files_json or [],
+        "explanation": r.explanation, "recommended_action": r.recommended_action,
+        "verification_status": r.verification_status,
+        "first_detected_at": _dt(r.first_detected_at), "last_detected_at": _dt(r.last_detected_at),
+        "status": r.status, "advisory_ids": r.advisory_ids_json or [], "tags": r.tags_json or [],
+        "latest_scan_id": r.latest_scan_id,
     }
 
 
-def _finding_row(row: Any) -> dict[str, Any]:
-    return {
-        "id": row["id"],
-        "repository_id": row["repository_id"],
-        "finding_key": row["finding_key"],
-        "category": row["category"],
-        "title": row["title"],
-        "description": row["description"],
-        "affected_component": row["affected_component"],
-        "ecosystem": row["ecosystem"],
-        "installed_version": row["installed_version"],
-        "target_version": row["target_version"],
-        "severity": row["severity"],
-        "confidence": row["confidence"],
-        "evidence": _json_loads(row["evidence_json"], []),
-        "source_files": _json_loads(row["source_files_json"], []),
-        "explanation": row["explanation"],
-        "recommended_action": row["recommended_action"],
-        "verification_status": row["verification_status"],
-        "first_detected_at": row["first_detected_at"],
-        "last_detected_at": row["last_detected_at"],
-        "status": row["status"],
-        "advisory_ids": _json_loads(row["advisory_ids_json"], []),
-        "tags": _json_loads(row["tags_json"], []),
-        "latest_scan_id": row["latest_scan_id"],
-    }
+# --- Dashboard ---
+
+def get_dashboard_summary(owner_id: str | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
+    with db_session(db_path) as session:
+        repo_stmt = select(Repository)
+        if owner_id:
+            repo_stmt = repo_stmt.where(Repository.owner_id == owner_id)
+        repos = session.scalars(repo_stmt).all()
+        repo_ids = [r.id for r in repos]
+        if not repo_ids:
+            return {"repositories": 0, "scans": 0, "open_findings": 0, "resolved_findings": 0,
+                    "open_by_severity": {s: 0 for s in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]}, "recent_scans": []}
+        scans_count = session.scalar(select(func.count()).select_from(Scan).where(Scan.repository_id.in_(repo_ids))) or 0
+        open_findings = session.scalar(select(func.count()).select_from(Finding).where(Finding.repository_id.in_(repo_ids), Finding.status == "OPEN")) or 0
+        resolved_findings = session.scalar(select(func.count()).select_from(Finding).where(Finding.repository_id.in_(repo_ids), Finding.status == "RESOLVED")) or 0
+        sev_rows = session.execute(
+            select(Finding.severity, func.count()).where(Finding.repository_id.in_(repo_ids), Finding.status == "OPEN").group_by(Finding.severity)
+        ).all()
+        by_severity = {s: 0 for s in ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]}
+        for sev, c in sev_rows:
+            by_severity[sev] = c
+        recent = session.scalars(select(Scan).where(Scan.repository_id.in_(repo_ids)).order_by(Scan.started_at.desc()).limit(10)).all()
+        repo_name_by_id = {r.id: r.name for r in repos}
+        return {
+            "repositories": len(repo_ids), "scans": scans_count,
+            "open_findings": open_findings, "resolved_findings": resolved_findings,
+            "open_by_severity": by_severity,
+            "recent_scans": [{
+                "id": s.id, "repository_id": s.repository_id, "repository_name": repo_name_by_id.get(s.repository_id, ""),
+                "status": s.status, "started_at": _dt(s.started_at), "completed_at": _dt(s.completed_at),
+                "findings_summary": s.findings_summary_json or {},
+            } for s in recent],
+        }
