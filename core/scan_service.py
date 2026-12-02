@@ -7,7 +7,7 @@ from dependency_updates import check_dependency_updates
 from findings.engine import build_findings
 from repository_scanner import scan_repository
 
-from .store import complete_scan, fail_scan
+from .store import complete_scan, fail_scan, record_audit_event
 
 
 def run_repository_scan(
@@ -28,7 +28,16 @@ def run_repository_scan(
             )
             inventory["dependency_updates"] = updates
         findings_report = build_findings(inventory, dependency_updates=updates)
-        return complete_scan(scan_id, inventory=inventory, findings_report=findings_report, db_path=db_path)
+        result = complete_scan(scan_id, inventory=inventory, findings_report=findings_report, db_path=db_path)
+        try:
+            record_audit_event("scan.completed", "scan", scan_id, actor_user_id=result.get("requested_by_user_id"), detail={"repository_id": result.get("repository_id")}, db_path=db_path)
+        except Exception:
+            pass
+        return result
     except Exception as exc:
         fail_scan(scan_id, f"{type(exc).__name__}: {exc}", db_path=db_path)
+        try:
+            record_audit_event("scan.failed", "scan", scan_id, detail={"error": type(exc).__name__}, db_path=db_path)
+        except Exception:
+            pass
         raise

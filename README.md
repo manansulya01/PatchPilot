@@ -38,14 +38,16 @@ Our first product wedge is dependency maintenance with regression-aware pull req
 - Evidence-backed dependency scope classification: `DIRECT`, `TRANSITIVE` (only when lockfile evidence supports it), or `UNKNOWN` when evidence is insufficient; unmatched packages are never falsely labeled transitive.
 - Python direct-dependency constraints are checked where the declared range uses supported PEP 440 syntax; npm ranges are retained as evidence but compatibility is left unknown.
 - Deterministic maintenance findings engine with versioned schema, stable IDs, traceable evidence, and optional OSV advisory lookups (opt-in).
-- Local repository intelligence dashboard (real backend data): add local repos, run scans, view findings/inventory/history/evidence, and dashboard summary backed by SQLite persistence.
+- Local repository intelligence dashboard (real backend data): add local repos, run scans, view findings/inventory/history/evidence, and dashboard summary.
+- Backend hardening foundations: SQLAlchemy persistence with SQLite default and PostgreSQL compatibility, Alembic migrations, bearer auth with session expiry/revocation/rate limiting, repository ownership isolation, audit events/query/retention, durable scan job queue with restart recovery, security headers, and backup/recovery/API docs.
 - Health endpoint and automated API tests.
 
 ## What is not implemented yet
 
 - GitHub App repository connection, cloning, webhooks, and PR automation.
 - Full advisory coverage (OSV opt-in client exists; GitHub Advisory DB/npm audit/PyPI enrichment and persistence still incomplete).
-- Full Milestone 4 backend hardening: PostgreSQL, auth/org ownership, audit logs, retention/config management, worker queue.
+- Distributed/external worker service (current durable scan queue uses in-process worker thread with DB recovery); production-grade org/team management and SSO.
+- Full PostgreSQL deployment/CI validation in all environments (local Docker PG migration/init validated).
 - Applying proposed patches to a repository.
 - Isolated verification runner / executing repository tests in sandbox.
 - Automatic pull-request creation or merging.

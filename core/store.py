@@ -12,8 +12,11 @@ from typing import Any
 
 from sqlalchemy import Select, case, func, select
 
+from .config import get_settings
 from .db import db_session, ensure_db
 from .models import AuditEvent, AuthSession, Finding, Repository, Scan, User
+
+_LOGIN_ATTEMPTS: dict[str, list[datetime]] = {}
 
 
 def _now() -> datetime:
@@ -89,9 +92,14 @@ def authenticate_user(email: str, password: str, db_path: str | Path | None = No
         return _user_dict(user)
 
 
-def create_auth_session(user_id: str, ttl_hours: int = 24 * 7, db_path: str | Path | None = None) -> dict[str, Any]:
+def create_auth_session(user_id: str, ttl_hours: int | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
     token = secrets.token_urlsafe(48)
     now = _now()
+    if ttl_hours is None:
+        try:
+            ttl_hours = get_settings().auth_session_ttl_hours
+        except Exception:
+            ttl_hours = 24 * 7
     with db_session(db_path) as session:
         user = session.get(User, user_id)
         if not user or not user.is_active:
@@ -104,7 +112,7 @@ def create_auth_session(user_id: str, ttl_hours: int = 24 * 7, db_path: str | Pa
             expires_at=now + timedelta(hours=ttl_hours),
         )
         session.add(rec)
-    return {"token": token, "expires_at": rec.expires_at.isoformat(), "user_id": user_id}
+    return {"token": token, "expires_at": rec.expires_at.isoformat(), "user_id": user_id, "session_id": rec.id}
 
 
 def get_user_by_token(token: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
@@ -133,6 +141,35 @@ def revoke_token(token: str, db_path: str | Path | None = None) -> bool:
         return True
 
 
+def revoke_user_sessions(user_id: str, db_path: str | Path | None = None) -> int:
+    now = _now()
+    with db_session(db_path) as session:
+        rows = session.scalars(select(AuthSession).where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))).all()
+        for r in rows:
+            r.revoked_at = now
+        return len(rows)
+
+
+def check_login_rate_limit(key: str) -> None:
+    settings = get_settings()
+    now = _now()
+    window = timedelta(seconds=settings.login_rate_limit_window_seconds)
+    cutoff = now - window
+    attempts = [t for t in _LOGIN_ATTEMPTS.get(key, []) if t > cutoff]
+    if len(attempts) >= settings.login_rate_limit_max_attempts:
+        raise PermissionError("Too many login attempts. Try again later.")
+    attempts.append(now)
+    _LOGIN_ATTEMPTS[key] = attempts
+
+
+def clear_login_rate_limit(key: str) -> None:
+    _LOGIN_ATTEMPTS.pop(key, None)
+
+
+def reset_login_rate_limits_for_tests() -> None:
+    _LOGIN_ATTEMPTS.clear()
+
+
 def _user_dict(user: User) -> dict[str, Any]:
     return {"id": user.id, "email": user.email, "role": user.role, "is_active": user.is_active, "created_at": _dt(user.created_at)}
 
@@ -158,6 +195,48 @@ def record_audit_event(
             detail_json=detail or {},
             ip_address=ip_address,
         ))
+
+
+def list_audit_events(
+    *,
+    actor_user_id: str | None = None,
+    action: str | None = None,
+    resource_type: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    with db_session(db_path) as session:
+        stmt = select(AuditEvent)
+        if actor_user_id:
+            stmt = stmt.where(AuditEvent.actor_user_id == actor_user_id)
+        if action:
+            stmt = stmt.where(AuditEvent.action == action)
+        if resource_type:
+            stmt = stmt.where(AuditEvent.resource_type == resource_type)
+        total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        rows = session.scalars(stmt.order_by(AuditEvent.created_at.desc()).limit(max(1, min(limit, 200))).offset(max(0, offset))).all()
+        return {"total": total, "limit": limit, "offset": offset, "items": [_audit_dict(r) for r in rows]}
+
+
+def prune_audit_events(retention_days: int | None = None, db_path: str | Path | None = None) -> int:
+    settings = get_settings()
+    days = retention_days if retention_days is not None else settings.audit_retention_days
+    cutoff = _now() - timedelta(days=max(1, int(days)))
+    with db_session(db_path) as session:
+        rows = session.scalars(select(AuditEvent).where(AuditEvent.created_at < cutoff)).all()
+        n = len(rows)
+        for r in rows:
+            session.delete(r)
+        return n
+
+
+def _audit_dict(r: AuditEvent) -> dict[str, Any]:
+    return {
+        "id": r.id, "created_at": _dt(r.created_at), "actor_user_id": r.actor_user_id,
+        "action": r.action, "resource_type": r.resource_type, "resource_id": r.resource_id,
+        "detail": r.detail_json or {}, "ip_address": r.ip_address,
+    }
 
 
 # --- Repositories ---
@@ -216,22 +295,32 @@ def _repo_dict(r: Repository) -> dict[str, Any]:
 
 # --- Scans ---
 
-def create_scan(repository_id: str, db_path: str | Path | None = None) -> dict[str, Any]:
+def create_scan(repository_id: str, requested_by_user_id: str | None = None, params: dict[str, Any] | None = None, db_path: str | Path | None = None) -> dict[str, Any]:
+    now = _now()
     with db_session(db_path) as session:
         repo = session.get(Repository, repository_id)
         if not repo:
             raise KeyError("Repository not found")
-        scan = Scan(id=_new_id("scan"), repository_id=repository_id, status="QUEUED", started_at=_now(), inventory_json={}, findings_summary_json={})
+        scan = Scan(
+            id=_new_id("scan"), repository_id=repository_id, requested_by_user_id=requested_by_user_id,
+            status="QUEUED", started_at=now, updated_at=now, params_json=params or {}, inventory_json={}, findings_summary_json={},
+        )
         session.add(scan)
         session.flush()
         return _scan_dict(scan)
 
 
-def mark_scan_running(scan_id: str, db_path: str | Path | None = None) -> None:
+def mark_scan_running(scan_id: str, worker_id: str | None = None, db_path: str | Path | None = None) -> None:
+    now = _now()
     with db_session(db_path) as session:
         scan = session.get(Scan, scan_id)
         if scan:
             scan.status = "RUNNING"
+            scan.claimed_at = scan.claimed_at or now
+            scan.heartbeat_at = now
+            scan.updated_at = now
+            scan.worker_id = worker_id
+            scan.attempt_count = (scan.attempt_count or 0) + 1
 
 
 def complete_scan(scan_id: str, *, inventory: dict[str, Any], findings_report: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
@@ -243,6 +332,8 @@ def complete_scan(scan_id: str, *, inventory: dict[str, Any], findings_report: d
         repo = session.get(Repository, scan.repository_id)
         scan.status = "COMPLETED"
         scan.completed_at = now
+        scan.updated_at = now
+        scan.heartbeat_at = now
         scan.files_inspected = int(inventory.get("files_inspected", 0))
         scan.truncated = bool(inventory.get("truncated"))
         scan.inventory_json = inventory
@@ -265,6 +356,8 @@ def fail_scan(scan_id: str, error: str, db_path: str | Path | None = None) -> di
             raise KeyError("Scan not found")
         scan.status = "FAILED"
         scan.completed_at = now
+        scan.updated_at = now
+        scan.heartbeat_at = now
         scan.error = str(error)[:2000]
         repo = session.get(Repository, scan.repository_id)
         if repo:
@@ -345,9 +438,12 @@ def get_scan(scan_id: str, db_path: str | Path | None = None) -> dict[str, Any] 
 
 def _scan_dict(r: Scan) -> dict[str, Any]:
     return {
-        "id": r.id, "repository_id": r.repository_id, "status": r.status,
-        "started_at": _dt(r.started_at), "completed_at": _dt(r.completed_at),
+        "id": r.id, "repository_id": r.repository_id, "requested_by_user_id": r.requested_by_user_id,
+        "status": r.status, "started_at": _dt(r.started_at), "updated_at": _dt(r.updated_at),
+        "claimed_at": _dt(r.claimed_at), "heartbeat_at": _dt(r.heartbeat_at), "completed_at": _dt(r.completed_at),
+        "worker_id": r.worker_id, "attempt_count": r.attempt_count, "max_attempts": r.max_attempts,
         "files_inspected": r.files_inspected, "truncated": bool(r.truncated),
+        "params": r.params_json or {},
         "inventory": r.inventory_json or {}, "findings_summary": r.findings_summary_json or {},
         "error": r.error,
     }
@@ -445,3 +541,92 @@ def get_dashboard_summary(owner_id: str | None = None, db_path: str | Path | Non
                 "findings_summary": s.findings_summary_json or {},
             } for s in recent],
         }
+
+# --- Durable scan jobs ---
+
+
+def claim_next_queued_scan(worker_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    now = _now()
+    with db_session(db_path) as session:
+        scan = session.scalar(
+            select(Scan).where(Scan.status == "QUEUED").order_by(Scan.started_at.asc()).limit(1).with_for_update(skip_locked=True)
+        ) if session.bind and session.bind.dialect.name != "sqlite" else session.scalar(
+            select(Scan).where(Scan.status == "QUEUED").order_by(Scan.started_at.asc()).limit(1)
+        )
+        if not scan:
+            return None
+        # SQLite has no SKIP LOCKED; single-process worker is fine.
+        if scan.status != "QUEUED":
+            return None
+        scan.status = "RUNNING"
+        scan.claimed_at = now
+        scan.heartbeat_at = now
+        scan.updated_at = now
+        scan.worker_id = worker_id
+        scan.attempt_count = (scan.attempt_count or 0) + 1
+        repo = session.get(Repository, scan.repository_id)
+        session.flush()
+        return {
+            "scan_id": scan.id,
+            "repository_id": scan.repository_id,
+            "repo_path": repo.path if repo else None,
+            "requested_by_user_id": scan.requested_by_user_id,
+            "attempt_count": scan.attempt_count,
+            "params": scan.params_json or {},
+        }
+
+
+def heartbeat_scan(scan_id: str, worker_id: str, db_path: str | Path | None = None) -> None:
+    now = _now()
+    with db_session(db_path) as session:
+        scan = session.get(Scan, scan_id)
+        if scan and scan.status == "RUNNING" and scan.worker_id == worker_id:
+            scan.heartbeat_at = now
+            scan.updated_at = now
+
+
+def recover_stale_scans(stale_minutes: int | None = None, db_path: str | Path | None = None) -> int:
+    settings = get_settings()
+    minutes = stale_minutes if stale_minutes is not None else settings.scan_job_stale_minutes
+    cutoff = _now() - timedelta(minutes=max(1, int(minutes)))
+    recovered = 0
+    with db_session(db_path) as session:
+        rows = session.scalars(select(Scan).where(Scan.status == "RUNNING")).all()
+        for scan in rows:
+            hb = _as_utc(scan.heartbeat_at) or _as_utc(scan.claimed_at) or _as_utc(scan.updated_at) or _as_utc(scan.started_at)
+            if hb and hb > cutoff:
+                continue
+            if (scan.attempt_count or 0) < (scan.max_attempts or 1):
+                scan.status = "QUEUED"
+                scan.worker_id = None
+                scan.error = "Recovered stale running scan for retry."
+                scan.updated_at = _now()
+            else:
+                scan.status = "FAILED"
+                scan.completed_at = _now()
+                scan.updated_at = _now()
+                scan.error = "Scan interrupted and exceeded retry attempts."
+            recovered += 1
+    return recovered
+
+
+def requeue_interrupted_scans_on_startup(db_path: str | Path | None = None) -> int:
+    """On startup, RUNNING scans have no live worker; requeue/fail them."""
+    now = _now()
+    count = 0
+    with db_session(db_path) as session:
+        rows = session.scalars(select(Scan).where(Scan.status.in_(["RUNNING", "QUEUED"]))).all()
+        for scan in rows:
+            # QUEUED scans are fine; RUNNING scans were interrupted by restart.
+            if scan.status == "RUNNING":
+                if (scan.attempt_count or 0) < (scan.max_attempts or 1):
+                    scan.status = "QUEUED"
+                    scan.worker_id = None
+                    scan.error = "Requeued after server restart."
+                else:
+                    scan.status = "FAILED"
+                    scan.completed_at = now
+                    scan.error = "Interrupted by server restart; retry limit reached."
+                scan.updated_at = now
+                count += 1
+    return count

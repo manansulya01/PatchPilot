@@ -109,3 +109,29 @@
 - Test results: 83 passed, 3 warnings.
 - Known gaps (remaining Milestone 4 items): full Alembic migration setup + migration tests, structured config module, retention config, expanded audit coverage, backup/recovery docs, API docs (OpenAPI enhancements), and further security hardening.
 - Next step: add Alembic baseline migrations and continue through remaining Milestone 4 items, then Milestone 5 GitHub integration.
+
+
+## 2026-12-02 - Milestone 4 completion checkpoint (Backend and Persistence Hardening)
+
+- Date: 2026-12-02
+- Milestone: Milestone 4 (Backend and Persistence Hardening)
+- Implemented features:
+  - Centralized configuration (`core/config.py`) with env validation and safe defaults (session TTL, login rate limit, audit retention, scan worker, bootstrap admin, registration/CORS).
+  - Alembic migrations: `0001_baseline`, `0002_durable_scan_jobs` (scan job fields/params). `init_db` stamps legacy create_all DBs and upgrades to head; preserves existing data.
+  - Consistent API error schema via FastAPI exception handlers: `{"error":{"code","message","details","request_id"},"detail":...}` plus validation 422 details.
+  - Auth hardening: bearer sessions with expiry, logout/logout-all revocation, login rate limiting, secure bootstrap admin env vars, registration toggle, security headers, optional CORS config.
+  - Audit: expanded events (auth register/login/fail/rate_limited/logout/logout-all, repo create/delete, scan queued/completed/failed, audit prune), audit query API with user/admin access control, configurable retention and prune endpoint.
+  - Durable scan jobs: DB-queued scans with params, worker thread, heartbeat, stale recovery, startup interrupted-scan requeue/retry; inline mode for deterministic tests.
+  - Backup/recovery documentation for SQLite and PostgreSQL (`docs/BACKUP_RECOVERY.md`); API documentation (`docs/API.md`) and OpenAPI tags.
+  - Multi-user isolation enforced across repos/scans/findings/audit.
+- Files changed/added: `core/config.py`, `core/db.py`, `core/models.py`, `core/store.py`, `core/scan_worker.py`, `core/scan_service.py`, `app.py`, `alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`, `alembic/versions/*`, `tests/conftest.py`, `tests/test_migrations.py`, `tests/test_milestone4_hardening.py`, `tests/test_backup_restore.py`, `docs/API.md`, `docs/BACKUP_RECOVERY.md`, `docs/DEVELOPMENT_LOG.md`, `requirements.txt`.
+- Tests executed:
+  - `node --check static/app.js` — pass
+  - `python -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings core tests scripts alembic` — pass
+  - `python -m pytest -q` — 99 passed, 1 skipped, 5 warnings
+  - `python -m pytest tests/test_migrations.py -k "not postgres" -q` — 3 passed
+  - `python -m pytest tests/test_migrations.py -k postgres -q` with `PATCHPILOT_TEST_DATABASE_URL=postgresql+psycopg://test:test@127.0.0.1:55434/patchpilot` (Docker postgres:16-alpine) — 1 passed
+  - `python -m pytest tests/test_milestone4_hardening.py tests/test_backup_restore.py -q` — 13 passed
+- Test results: all listed checks passed; Postgres migration/init validated locally against Docker Postgres. Warnings are pre-existing Starlette/FastAPI deprecations.
+- Known issues: scan worker is in-process thread (durable DB queue + recovery, but not a separate distributed worker service); full PostgreSQL validation in CI not configured; frontend still minimal for auth/admin audit management.
+- Next step: Milestone 5 — GitHub integration (GitHub App/OAuth, repo connection/sync, webhooks) with mocks/tests where live credentials unavailable.

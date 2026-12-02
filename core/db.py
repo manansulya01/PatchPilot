@@ -70,13 +70,42 @@ def db_session(db_path: str | Path | None = None, database_url: str | None = Non
         session.close()
 
 
+def _alembic_config(database_url: str):
+    from alembic.config import Config
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", database_url)
+    return cfg
+
+
 def init_db(db_path: str | Path | None = None, database_url: str | None = None) -> None:
     key = database_url or get_database_url(db_path)
     if key in _INITIALIZED:
         return
     engine = get_engine(db_path, database_url)
-    Base.metadata.create_all(bind=engine)
-    # Keep global factory in sync
+    # Use Alembic migrations when available; preserve compatibility with existing create_all DBs.
+    try:
+        from alembic import command
+        from alembic.runtime.migration import MigrationContext
+        from alembic.script import ScriptDirectory
+
+        cfg = _alembic_config(key)
+        script = ScriptDirectory.from_config(cfg)
+        head = script.get_current_head()
+        with engine.connect() as conn:
+            ctx = MigrationContext.configure(conn)
+            current = ctx.get_current_revision()
+            from sqlalchemy import inspect as sa_inspect
+            table_names = set(sa_inspect(conn).get_table_names())
+        has_app_tables = bool(table_names.intersection({"users", "repositories", "scans", "findings"}))
+        has_alembic = "alembic_version" in table_names
+        if has_app_tables and not has_alembic:
+            command.stamp(cfg, head)
+        command.upgrade(cfg, "head")
+    except Exception:
+        # Fallback for environments without alembic config or unexpected migration issues.
+        Base.metadata.create_all(bind=engine)
     get_session_factory(db_path, database_url)
     _INITIALIZED.add(key)
 

@@ -12,15 +12,20 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from pydantic import BaseModel, Field, SecretStr
 
+from core.config import get_settings, reset_settings_cache
 from core.db import init_db
 from core.scan_service import run_repository_scan
+from core.scan_worker import get_scan_worker, start_scan_worker, stop_scan_worker
 from core.store import (
     authenticate_user,
+    check_login_rate_limit,
+    clear_login_rate_limit,
     create_auth_session,
     create_repository,
     create_scan,
@@ -31,11 +36,16 @@ from core.store import (
     get_repository,
     get_scan,
     get_user_by_token,
+    list_audit_events,
     list_findings,
     list_repositories,
     list_scans,
+    list_users_count,
+    prune_audit_events,
     record_audit_event,
+    requeue_interrupted_scans_on_startup,
     revoke_token,
+    revoke_user_sessions,
 )
 from patch_guard import inspect_patch
 
@@ -47,14 +57,110 @@ STATIC = ROOT / "static"
 app = FastAPI(
     title="PatchPilot",
     description="Evidence-first software maintenance and repair workspace",
-    version="0.3.0",
+    version="0.4.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
+    openapi_tags=[
+        {"name": "auth", "description": "Authentication and session management"},
+        {"name": "audit", "description": "Audit events and retention"},
+        {"name": "repositories", "description": "Repository management and scans"},
+        {"name": "findings", "description": "Finding queries"},
+        {"name": "system", "description": "Health/config"},
+    ],
 )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+try:
+    from fastapi.middleware.cors import CORSMiddleware
+    _settings = get_settings()
+    if _settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"] ,
+        )
+except Exception:
+    pass
+
+
+def _request_id(request: Request) -> str:
+    rid = request.headers.get("x-request-id")
+    return rid.strip()[:128] if rid and rid.strip() else hashlib.sha256(f"{time.time_ns()}-{os.getpid()}".encode()).hexdigest()[:16]
+
+
+def _error_payload(code: str, message: str, *, details: Any = None, request_id: str | None = None) -> dict[str, Any]:
+    return {
+        "error": {"code": code, "message": message, "details": details, "request_id": request_id},
+        "detail": message,
+    }
+
+
+@app.middleware("http")
+async def _security_and_request_id(request: Request, call_next):
+    request.state.request_id = _request_id(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_payload("internal_error", "Internal server error.", request_id=request.state.request_id))
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
+    response.headers.setdefault("X-Request-ID", request.state.request_id)
+    return response
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(request: Request, exc: HTTPException):
+    rid = getattr(request.state, "request_id", None)
+    code = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 429: "rate_limited", 500: "internal_error", 502: "upstream_error", 503: "service_unavailable"}.get(exc.status_code, f"http_{exc.status_code}")
+    detail = exc.detail
+    if isinstance(detail, dict):
+        message = str(detail.get("message") or detail.get("detail") or "Request failed.")
+        details = detail.get("details")
+    else:
+        message = str(detail)
+        details = None
+    return JSONResponse(status_code=exc.status_code, content=_error_payload(code, message, details=details, request_id=rid))
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(request: Request, exc: RequestValidationError):
+    rid = getattr(request.state, "request_id", None)
+    details = [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content=_error_payload("validation_error", "Request validation failed.", details=details, request_id=rid))
 
 
 @app.on_event("startup")
 def _startup() -> None:
+    reset_settings_cache()
     init_db()
+    try:
+        requeue_interrupted_scans_on_startup()
+    except Exception:
+        pass
+    try:
+        prune_audit_events()
+    except Exception:
+        pass
+    if os.getenv("PATCHPILOT_SCAN_INLINE", "false").lower() not in {"1", "true", "yes"}:
+        if os.getenv("PATCHPILOT_DISABLE_SCAN_WORKER", "false").lower() not in {"1", "true", "yes"}:
+            try:
+                start_scan_worker()
+            except Exception:
+                pass
+
+
+@app.on_event("shutdown")
+def _shutdown() -> None:
+    try:
+        stop_scan_worker()
+    except Exception:
+        pass
 
 # Credentials are intentionally process-memory-only. Restarting the server clears them.
 _config_lock = RLock()
@@ -101,17 +207,17 @@ def index():
     return (STATIC / "index.html").read_text(encoding="utf-8")
 
 
-@app.get("/api/health")
+@app.get("/api/health", tags=["system"])
 def health():
     return {"status": "ok", "service": "PatchPilot", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
-@app.get("/api/config")
+@app.get("/api/config", tags=["system"])
 def get_config():
     return _connection_snapshot()
 
 
-@app.post("/api/config/test")
+@app.post("/api/config/test", tags=["system"])
 def test_connection():
     if not _live_inference_allowed():
         raise HTTPException(403, "Live model requests are disabled on this deployment.")
@@ -151,7 +257,7 @@ def test_connection():
 
 
 
-@app.post("/api/config")
+@app.post("/api/config", tags=["system"])
 def set_config(settings: ConnectionSettings):
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
         raise HTTPException(403, "Runtime connection changes are disabled on this deployment. Configure credentials through the private server environment instead.")
@@ -274,7 +380,7 @@ def _demo_result(req: BugRequest) -> dict:
     }
 
 
-@app.post("/api/analyze")
+@app.post("/api/analyze", tags=["system"])
 def analyze(req: BugRequest):
     if req.mode == "demo":
         return _demo_result(req)
@@ -451,6 +557,10 @@ def _bearer_token(request: Request) -> str | None:
     return None
 
 
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
 def get_current_user(request: Request) -> dict:
     token = _bearer_token(request)
     user = get_user_by_token(token) if token else None
@@ -459,43 +569,97 @@ def get_current_user(request: Request) -> dict:
     return user
 
 
-@app.post("/api/auth/register", status_code=201)
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admin access required.")
+    return user
+
+
+@app.post("/api/auth/register", status_code=201, tags=["auth"])
 def auth_register(req: RegisterRequest, request: Request):
-    try:
-        from core.store import list_users_count
-        role = "admin" if list_users_count() == 0 else "user"
-    except Exception:
+    settings = get_settings()
+    if not settings.allow_registration and list_users_count() > 0:
+        raise HTTPException(403, "Registration is disabled.")
+    users_existing = list_users_count()
+    if users_existing == 0:
+        # Secure bootstrap: if bootstrap admin email/password configured, require match
+        if settings.bootstrap_admin_email and settings.bootstrap_admin_password:
+            if req.email.strip().lower() != settings.bootstrap_admin_email.strip().lower():
+                raise HTTPException(403, "Initial admin registration must use the configured bootstrap admin email.")
+            if req.password != settings.bootstrap_admin_password:
+                raise HTTPException(403, "Initial admin registration must use the configured bootstrap admin password.")
+        role = "admin"
+    else:
         role = "user"
     try:
         user = create_user(req.email, req.password, role=role)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     token_data = create_auth_session(user["id"])
-    record_audit_event("auth.register", "user", user["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None)
+    record_audit_event("auth.register", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"role": role})
     return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
 
 
-@app.post("/api/auth/login")
+@app.post("/api/auth/login", tags=["auth"])
 def auth_login(req: LoginRequest, request: Request):
+    ip = _client_ip(request) or "unknown"
+    rate_key = f"{ip}:{req.email.strip().lower()}"
+    try:
+        check_login_rate_limit(rate_key)
+    except PermissionError as exc:
+        record_audit_event("auth.login.rate_limited", "user", actor_user_id=None, ip_address=ip, detail={"email": req.email.strip().lower()})
+        raise HTTPException(429, str(exc)) from None
     user = authenticate_user(req.email, req.password)
     if not user:
+        record_audit_event("auth.login.failed", "user", actor_user_id=None, ip_address=ip, detail={"email": req.email.strip().lower()})
         raise HTTPException(401, "Invalid email or password.")
+    clear_login_rate_limit(rate_key)
     token_data = create_auth_session(user["id"])
-    record_audit_event("auth.login", "user", user["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None)
+    record_audit_event("auth.login", "user", user["id"], actor_user_id=user["id"], ip_address=ip)
     return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
 
 
-@app.post("/api/auth/logout")
-def auth_logout(request: Request):
+@app.post("/api/auth/logout", tags=["auth"])
+def auth_logout(request: Request, user: dict = Depends(get_current_user)):
     token = _bearer_token(request)
     if token:
         revoke_token(token)
+    record_audit_event("auth.logout", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request))
     return {"ok": True}
 
 
-@app.get("/api/auth/me")
+@app.post("/api/auth/logout-all", tags=["auth"])
+def auth_logout_all(request: Request, user: dict = Depends(get_current_user)):
+    count = revoke_user_sessions(user["id"])
+    record_audit_event("auth.logout_all", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"revoked_sessions": count})
+    return {"ok": True, "revoked_sessions": count}
+
+
+@app.get("/api/auth/me", tags=["auth"])
 def auth_me(user: dict = Depends(get_current_user)):
     return {"user": user}
+
+
+# --- Audit ---
+
+@app.get("/api/audit", tags=["audit"])
+def audit_list(
+    action: str | None = None,
+    resource_type: str | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: dict = Depends(get_current_user),
+):
+    # Non-admin users can only see their own audit events
+    actor_user_id = None if user.get("role") == "admin" else user["id"]
+    return list_audit_events(actor_user_id=actor_user_id, action=action, resource_type=resource_type, limit=limit, offset=offset)
+
+
+@app.post("/api/audit/prune", tags=["audit"])
+def audit_prune(request: Request, user: dict = Depends(require_admin)):
+    deleted = prune_audit_events()
+    record_audit_event("audit.prune", "audit_event", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"deleted": deleted})
+    return {"ok": True, "deleted": deleted}
 
 
 # --- Repository intelligence / dashboard API (Milestones 3-4 foundation) ---
@@ -511,17 +675,17 @@ class ScanRequest(BaseModel):
     max_update_checks: int = Field(default=100, ge=1, le=200)
 
 
-@app.get("/api/dashboard")
+@app.get("/api/dashboard", tags=["repositories"])
 def dashboard_summary(user: dict = Depends(get_current_user)):
     return get_dashboard_summary(owner_id=user["id"])
 
 
-@app.get("/api/repositories")
+@app.get("/api/repositories", tags=["repositories"])
 def repositories_list(user: dict = Depends(get_current_user)):
     return {"items": list_repositories(owner_id=user["id"])}
 
 
-@app.post("/api/repositories", status_code=201)
+@app.post("/api/repositories", status_code=201, tags=["repositories"])
 def repositories_create(req: RepositoryCreateRequest, request: Request, user: dict = Depends(get_current_user)):
     path = Path(req.path).expanduser().resolve()
     if not path.exists() or not path.is_dir():
@@ -532,7 +696,7 @@ def repositories_create(req: RepositoryCreateRequest, request: Request, user: di
     return repo
 
 
-@app.get("/api/repositories/{repo_id}")
+@app.get("/api/repositories/{repo_id}", tags=["repositories"])
 def repositories_get(repo_id: str, user: dict = Depends(get_current_user)):
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
@@ -540,7 +704,7 @@ def repositories_get(repo_id: str, user: dict = Depends(get_current_user)):
     return repo
 
 
-@app.delete("/api/repositories/{repo_id}")
+@app.delete("/api/repositories/{repo_id}", tags=["repositories"])
 def repositories_delete(repo_id: str, request: Request, user: dict = Depends(get_current_user)):
     ok = delete_repository(repo_id, owner_id=user["id"])
     if not ok:
@@ -549,24 +713,56 @@ def repositories_delete(repo_id: str, request: Request, user: dict = Depends(get
     return {"ok": True}
 
 
-@app.post("/api/repositories/{repo_id}/scans", status_code=202)
-def repositories_scan(repo_id: str, req: ScanRequest, background_tasks: BackgroundTasks, request: Request, user: dict = Depends(get_current_user)):
+@app.post("/api/repositories/{repo_id}/scans", status_code=202, tags=["repositories"])
+def repositories_scan(repo_id: str, req: ScanRequest, request: Request, user: dict = Depends(get_current_user)):
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
-    scan = create_scan(repo_id)
-    record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=user["id"], ip_address=request.client.host if request.client else None, detail={"repository_id": repo_id})
-    background_tasks.add_task(
-        run_repository_scan,
-        scan["id"],
-        repo["path"],
-        check_updates=req.check_updates,
-        max_update_checks=req.max_update_checks,
-    )
+    scan = create_scan(repo_id, requested_by_user_id=user["id"], params={"check_updates": req.check_updates, "max_update_checks": req.max_update_checks})
+    record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id})
+    inline = os.getenv("PATCHPILOT_SCAN_INLINE", "false").lower() in {"1", "true", "yes"}
+    if inline:
+        # Synchronous execution for tests/local deterministic runs
+        try:
+            from core.scan_worker import ScanWorker
+            w = ScanWorker()
+            # claim and process directly
+            from core.store import claim_next_queued_scan
+            job = claim_next_queued_scan(w.worker_id)
+            if job and job["scan_id"] == scan["id"]:
+                # run with request params
+                from dependency_updates import check_dependency_updates
+                from findings.engine import build_findings
+                from repository_scanner import scan_repository
+                from core.store import complete_scan, fail_scan
+                try:
+                    inventory = scan_repository(repo["path"])
+                    updates = None
+                    if req.check_updates:
+                        updates = check_dependency_updates(inventory.get("resolved_dependencies", []), max_checks=req.max_update_checks)
+                        inventory["dependency_updates"] = updates
+                    findings_report = build_findings(inventory, dependency_updates=updates)
+                    complete_scan(scan["id"], inventory=inventory, findings_report=findings_report)
+                    record_audit_event("scan.completed", "scan", scan["id"], actor_user_id=user["id"], detail={"repository_id": repo_id})
+                except Exception as exc:
+                    fail_scan(scan["id"], f"{type(exc).__name__}: {exc}")
+                    record_audit_event("scan.failed", "scan", scan["id"], actor_user_id=user["id"], detail={"repository_id": repo_id, "error": type(exc).__name__})
+            else:
+                # fallback: run directly
+                run_repository_scan(scan["id"], repo["path"], check_updates=req.check_updates, max_update_checks=req.max_update_checks)
+        except Exception:
+            pass
+        scan = get_scan(scan["id"]) or scan
+        return {"scan": scan, "status": scan.get("status", "QUEUED")}
+    else:
+        try:
+            get_scan_worker().wake()
+        except Exception:
+            pass
     return {"scan": scan, "status": "QUEUED"}
 
 
-@app.get("/api/repositories/{repo_id}/scans")
+@app.get("/api/repositories/{repo_id}/scans", tags=["repositories"])
 def repositories_scans(repo_id: str, limit: int = Query(default=20, ge=1, le=100), user: dict = Depends(get_current_user)):
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
@@ -574,7 +770,7 @@ def repositories_scans(repo_id: str, limit: int = Query(default=20, ge=1, le=100
     return {"items": list_scans(repo_id, limit=limit)}
 
 
-@app.get("/api/scans/{scan_id}")
+@app.get("/api/scans/{scan_id}", tags=["repositories"])
 def scans_get(scan_id: str, user: dict = Depends(get_current_user)):
     scan = get_scan(scan_id)
     if not scan:
@@ -585,7 +781,7 @@ def scans_get(scan_id: str, user: dict = Depends(get_current_user)):
     return scan
 
 
-@app.get("/api/repositories/{repo_id}/findings")
+@app.get("/api/repositories/{repo_id}/findings", tags=["findings"])
 def repositories_findings(
     repo_id: str,
     status: str | None = None,
@@ -602,7 +798,7 @@ def repositories_findings(
     return list_findings(repo_id, status=status, severity=severity, category=category, q=q, limit=limit, offset=offset)
 
 
-@app.get("/api/repositories/{repo_id}/findings/{finding_key:path}")
+@app.get("/api/repositories/{repo_id}/findings/{finding_key:path}", tags=["findings"])
 def repositories_finding_detail(repo_id: str, finding_key: str, user: dict = Depends(get_current_user)):
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:

@@ -63,15 +63,23 @@ class Repository(Base):
 
 class Scan(Base):
     __tablename__ = "scans"
-    __table_args__ = (Index("idx_scans_repo_started", "repository_id", "started_at"),)
+    __table_args__ = (Index("idx_scans_repo_started", "repository_id", "started_at"), Index("idx_scans_status_started", "status", "started_at"))
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
-    status: Mapped[str] = mapped_column(String(32), index=True)
+    requested_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), index=True)  # QUEUED|RUNNING|COMPLETED|FAILED|CANCELLED
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=2)
     files_inspected: Mapped[int] = mapped_column(Integer, default=0)
     truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    params_json: Mapped[dict] = mapped_column(JSON, default=dict)
     inventory_json: Mapped[dict] = mapped_column(JSON, default=dict)
     findings_summary_json: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
