@@ -44,6 +44,14 @@ class Settings:
     allow_registration: bool
     secure_cookies: bool
     cors_origins: list[str]
+    github_app_id: str | None
+    github_app_private_key: str | None
+    github_client_id: str | None
+    github_client_secret: str | None
+    github_webhook_secret: str | None
+    github_redirect_uri: str | None
+    github_api_base: str
+    token_encryption_key: str | None
 
 
 _SETTINGS: Settings | None = None
@@ -70,6 +78,14 @@ def load_settings() -> Settings:
         allow_registration=_env_bool("PATCHPILOT_ALLOW_REGISTRATION", True),
         secure_cookies=_env_bool("PATCHPILOT_SECURE_COOKIES", app_env == "production"),
         cors_origins=cors_origins,
+        github_app_id=os.getenv("PATCHPILOT_GITHUB_APP_ID"),
+        github_app_private_key=os.getenv("PATCHPILOT_GITHUB_APP_PRIVATE_KEY"),
+        github_client_id=os.getenv("PATCHPILOT_GITHUB_CLIENT_ID"),
+        github_client_secret=os.getenv("PATCHPILOT_GITHUB_CLIENT_SECRET"),
+        github_webhook_secret=os.getenv("PATCHPILOT_GITHUB_WEBHOOK_SECRET"),
+        github_redirect_uri=os.getenv("PATCHPILOT_GITHUB_REDIRECT_URI"),
+        github_api_base=os.getenv("PATCHPILOT_GITHUB_API_BASE", "https://api.github.com").rstrip("/"),
+        token_encryption_key=os.getenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY"),
     )
 
 

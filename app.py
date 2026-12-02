@@ -22,6 +22,23 @@ from core.config import get_settings, reset_settings_cache
 from core.db import init_db
 from core.scan_service import run_repository_scan
 from core.scan_worker import get_scan_worker, start_scan_worker, stop_scan_worker
+from core.github_api import GitHubAPIError, GitHubClient, build_github_oauth_url, exchange_github_oauth_code
+from core.github_store import (
+    consume_oauth_state,
+    create_or_update_connection,
+    disconnect_connection,
+    get_connection,
+    get_connection_token,
+    get_repo_link,
+    list_connections,
+    list_repo_links,
+    mark_webhook_delivery,
+    record_webhook_delivery,
+    set_repo_link_selected,
+    upsert_oauth_state,
+    upsert_repo_link,
+    verify_github_webhook_signature,
+)
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -66,6 +83,7 @@ app = FastAPI(
         {"name": "audit", "description": "Audit events and retention"},
         {"name": "repositories", "description": "Repository management and scans"},
         {"name": "findings", "description": "Finding queries"},
+        {"name": "github", "description": "GitHub integration, sync, and webhooks"},
         {"name": "system", "description": "Health/config"},
     ],
 )
@@ -807,3 +825,196 @@ def repositories_finding_detail(repo_id: str, finding_key: str, user: dict = Dep
     if not finding:
         raise HTTPException(404, "Finding not found.")
     return finding
+
+
+# --- GitHub integration (Milestone 5) ---
+
+
+class GitHubPATConnectRequest(BaseModel):
+    token: str = Field(min_length=4, max_length=500)
+    provider: str = Field(default="pat")
+
+
+@app.get("/api/github/status", tags=["github"])
+def github_status(user: dict = Depends(get_current_user)):
+    conns = list_connections(user["id"])
+    return {
+        "connections": conns,
+        "connected": any(c.get("status") == "active" and c.get("has_token") for c in conns),
+    }
+
+
+@app.post("/api/github/connect/pat", tags=["github"])
+def github_connect_pat(req: GitHubPATConnectRequest, request: Request, user: dict = Depends(get_current_user)):
+    token = req.token.strip()
+    # Validate token by calling GitHub
+    try:
+        client = GitHubClient(token=token)
+        gh_user = client.get_authenticated_user()
+    except GitHubAPIError as exc:
+        record_audit_event("github.connect.failed", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"status_code": exc.status_code})
+        raise HTTPException(400, f"GitHub token validation failed: {exc}") from None
+    conn = create_or_update_connection(
+        user_id=user["id"], provider="pat",
+        github_user_id=str(gh_user.get("id")) if gh_user.get("id") is not None else None,
+        github_login=gh_user.get("login"),
+        scopes=[],
+        permissions={"read_user": True},
+        access_token=token,
+        status="active",
+        metadata={"source": "pat"},
+    )
+    record_audit_event("github.connect", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"login": gh_user.get("login"), "provider": "pat"})
+    return {"connection": conn}
+
+
+@app.post("/api/github/oauth/start", tags=["github"])
+def github_oauth_start(request: Request, user: dict = Depends(get_current_user)):
+    state = upsert_oauth_state(user["id"])
+    try:
+        url = build_github_oauth_url(state)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    record_audit_event("github.oauth.start", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request))
+    return {"url": url, "state": state}
+
+
+@app.get("/api/github/oauth/callback", tags=["github"])
+def github_oauth_callback(code: str | None = None, state: str | None = None, error: str | None = None):
+    if error:
+        raise HTTPException(400, f"GitHub OAuth error: {error}")
+    if not code or not state:
+        raise HTTPException(400, "Missing OAuth code or state.")
+    # Validate state (CSRF + binds to user)
+    from core.db import db_session
+    from core.models import OAuthState
+    from sqlalchemy import select
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    with db_session() as session:
+        rec = session.scalar(select(OAuthState).where(OAuthState.state == state))
+        if not rec or rec.used_at or rec.expires_at <= now:
+            raise HTTPException(400, "Invalid or expired OAuth state.")
+        user_id = rec.user_id
+        rec.used_at = now
+    try:
+        token_payload = exchange_github_oauth_code(code)
+    except GitHubAPIError as exc:
+        record_audit_event("github.oauth.failed", "github_connection", actor_user_id=user_id, detail={"status_code": exc.status_code})
+        raise HTTPException(400, f"GitHub OAuth exchange failed: {exc}") from None
+    access_token = token_payload.get("access_token")
+    if not access_token:
+        raise HTTPException(400, "GitHub OAuth did not return an access token.")
+    try:
+        gh_user = GitHubClient(token=access_token).get_authenticated_user()
+    except GitHubAPIError as exc:
+        raise HTTPException(400, f"GitHub user lookup failed: {exc}") from None
+    conn = create_or_update_connection(
+        user_id=user_id, provider="oauth",
+        github_user_id=str(gh_user.get("id")) if gh_user.get("id") is not None else None,
+        github_login=gh_user.get("login"),
+        scopes=str(token_payload.get("scope", "")).split(",") if token_payload.get("scope") else [],
+        access_token=access_token,
+        status="active",
+        metadata={"source": "oauth"},
+    )
+    record_audit_event("github.connect", "github_connection", conn["id"], actor_user_id=user_id, detail={"login": gh_user.get("login"), "provider": "oauth"})
+    return {"ok": True, "connection": conn, "message": "GitHub connected. You can close this window and return to PatchPilot."}
+
+
+@app.post("/api/github/disconnect", tags=["github"])
+def github_disconnect(request: Request, provider: str = Query(default="pat"), user: dict = Depends(get_current_user)):
+    ok = disconnect_connection(user["id"], provider=provider)
+    if not ok:
+        raise HTTPException(404, "GitHub connection not found.")
+    record_audit_event("github.disconnect", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"provider": provider})
+    return {"ok": True}
+
+
+@app.get("/api/github/repos", tags=["github"])
+def github_repos(q: str | None = None, provider: str = Query(default="pat"), user: dict = Depends(get_current_user)):
+    conn = get_connection(user["id"], provider=provider)
+    if not conn or conn.get("status") != "active":
+        return {"items": [], "connected": False}
+    items = list_repo_links(user["id"], connection_id=conn["id"], q=q)
+    return {"items": items, "connected": True, "connection": conn}
+
+
+@app.post("/api/github/repos/sync", tags=["github"])
+def github_repos_sync(request: Request, provider: str = Query(default="pat"), user: dict = Depends(get_current_user)):
+    conn = get_connection(user["id"], provider=provider)
+    if not conn or conn.get("status") != "active":
+        raise HTTPException(400, "No active GitHub connection.")
+    token = get_connection_token(user["id"], provider=provider)
+    if not token:
+        raise HTTPException(400, "GitHub token unavailable or expired.")
+    client = GitHubClient(token=token)
+    try:
+        repos = client.list_repos()
+    except GitHubAPIError as exc:
+        record_audit_event("github.sync.failed", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"status_code": exc.status_code})
+        raise HTTPException(502, f"GitHub repo sync failed: {exc}") from None
+    synced = []
+    for r in repos:
+        synced.append(upsert_repo_link(conn["id"], user["id"], r))
+    record_audit_event("github.sync", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"count": len(synced)})
+    return {"items": synced, "count": len(synced)}
+
+
+@app.post("/api/github/repos/{link_id}/select", tags=["github"])
+def github_repo_select(link_id: str, selected: bool = Query(default=True), user: dict = Depends(get_current_user)):
+    rec = set_repo_link_selected(link_id, user["id"], selected)
+    if not rec:
+        raise HTTPException(404, "GitHub repository link not found.")
+    return {"item": rec}
+
+
+@app.post("/api/webhooks/github", tags=["github"])
+async def github_webhook(request: Request):
+    raw = await request.body()
+    sig = request.headers.get("X-Hub-Signature-256")
+    event = request.headers.get("X-GitHub-Event", "unknown")
+    delivery_id = request.headers.get("X-GitHub-Delivery", "")
+    if not delivery_id:
+        raise HTTPException(400, "Missing X-GitHub-Delivery header.")
+    valid = verify_github_webhook_signature(raw, sig)
+    try:
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+    except Exception:
+        payload = {}
+    rec = record_webhook_delivery("github", delivery_id, event, valid, payload if isinstance(payload, dict) else {"raw": True})
+    if rec.get("duplicate"):
+        return {"ok": True, "duplicate": True}
+    if not valid:
+        mark_webhook_delivery(rec["id"], "failed", "invalid signature")
+        record_audit_event("github.webhook.invalid_signature", "webhook", delivery_id, detail={"event": event})
+        raise HTTPException(401, "Invalid webhook signature.")
+    # Minimal idempotent processing: record and acknowledge. Scan triggering for push events on known repos.
+    try:
+        if event == "push":
+            repo = (payload.get("repository") or {})
+            full_name = repo.get("full_name")
+            after = payload.get("after")
+            # find repo links by full name
+            from core.db import db_session
+            from core.models import GitHubRepoLink
+            from sqlalchemy import select as _select
+            with db_session() as session:
+                links = session.scalars(_select(GitHubRepoLink).where(GitHubRepoLink.full_name == full_name, GitHubRepoLink.selected == True)).all()  # noqa: E712
+                for link in links:
+                    link.last_commit_sha = after
+                    link.metadata_json = {**(link.metadata_json or {}), "last_push_event": delivery_id}
+                    # trigger scan if local repository is linked
+                    if link.local_repository_id:
+                        from core.store import create_scan
+                        scan = create_scan(link.local_repository_id, requested_by_user_id=link.user_id, params={"trigger": "github_push", "commit": after})
+                        record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=link.user_id, detail={"repository_id": link.local_repository_id, "trigger": "github_push", "commit": after})
+                        try:
+                            get_scan_worker().wake()
+                        except Exception:
+                            pass
+        mark_webhook_delivery(rec["id"], "processed")
+    except Exception as exc:
+        mark_webhook_delivery(rec["id"], "failed", str(exc)[:500])
+        raise HTTPException(500, "Webhook processing failed.") from None
+    return {"ok": True, "event": event, "delivery_id": delivery_id}

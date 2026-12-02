@@ -137,3 +137,21 @@
 - Commit: `9c22f3b9d41a0f078e3a076c006ecaf5ace9f84b`
 - CI: GitHub Actions Tests run 46871075692 (pull_request) — success.
 - Next step: Milestone 5 — GitHub integration (GitHub App/OAuth, repo connection/sync, webhooks) with mocks/tests where live credentials unavailable.
+
+
+## 2026-12-02 - Milestone 5 checkpoint (GitHub integration foundations)
+
+- Date: 2026-12-02
+- Milestone: Milestone 5 (GitHub integration) - foundation checkpoint
+- Implemented features:
+  - DB models/migration `0003_github_integration`: GitHub connections (encrypted tokens), repo links, webhook deliveries (durable/dedup), OAuth states.
+  - Token encryption (`core/crypto.py`, Fernet; key from `PATCHPILOT_TOKEN_ENCRYPTION_KEY` or local dev key file).
+  - GitHub API client (`core/github_api.py`) with httpx, PAT validation, repo listing, OAuth URL/exchange helpers.
+  - API endpoints: `/api/github/status`, `/api/github/connect/pat`, `/api/github/oauth/start`, `/api/github/oauth/callback`, `/api/github/disconnect`, `/api/github/repos`, `/api/github/repos/sync`, `/api/github/repos/{link_id}/select`, `/api/webhooks/github`.
+  - Webhook signature verification (HMAC SHA256), delivery dedup by delivery ID, durable storage, invalid-signature rejection, basic push-event scan triggering for selected repos with local repository link.
+  - Frontend GitHub integration panel (connect PAT, start OAuth, sync, disconnect, repo list/select).
+- Files changed/added: `core/config.py`, `core/models.py`, `core/crypto.py`, `core/github_api.py`, `core/github_store.py`, `app.py`, `alembic/versions/0003_github_integration.py`, `static/index.html`, `static/app.js`, `tests/test_github_integration.py`, `requirements.txt`, docs.
+- Tests executed: `node --check static/app.js`, `python -m compileall -q app.py core alembic tests`, `python -m pytest -q`.
+- Test results: 104 passed, 1 skipped, 5 warnings; node --check and compileall pass.
+- Known limitations / not live-validated: no live GitHub App credentials in environment; OAuth/App live flow not validated; repo clone/materialization and full sync deletion/rename handling are partial; webhook retry worker is basic; read/write permission escalation controls for PR milestone not yet implemented.
+- Next step: harden M5 (sync edge cases, app install flow, repo materialization, more tests), then Milestone 6 investigation engine.

@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+
+from .config import get_settings
+from .crypto import decrypt_secret, encrypt_secret
+from .db import db_session
+from .models import GitHubConnection, GitHubRepoLink, OAuthState, WebhookDelivery
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _new_id(prefix: str) -> str:
+    import uuid
+    return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def verify_github_webhook_signature(payload: bytes, signature_header: str | None) -> bool:
+    settings = get_settings()
+    secret = settings.github_webhook_secret
+    if not secret:
+        return False
+    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    expected = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    received = signature_header[7:]
+    return hmac.compare_digest(expected, received)
+
+
+def upsert_oauth_state(user_id: str, db_path: str | Path | None = None) -> str:
+    state = secrets.token_urlsafe(32)
+    now = _now()
+    with db_session(db_path) as session:
+        # expire old states for user
+        old = session.scalars(select(OAuthState).where(OAuthState.user_id == user_id, OAuthState.used_at.is_(None))).all()
+        for o in old:
+            o.used_at = now
+        rec = OAuthState(id=_new_id("ost"), user_id=user_id, provider="github", state=state, created_at=now, expires_at=now + timedelta(minutes=10))
+        session.add(rec)
+    return state
+
+
+def consume_oauth_state(state: str, user_id: str, db_path: str | Path | None = None) -> bool:
+    now = _now()
+    with db_session(db_path) as session:
+        rec = session.scalar(select(OAuthState).where(OAuthState.state == state, OAuthState.user_id == user_id))
+        if not rec or rec.used_at or rec.expires_at <= now:
+            return False
+        rec.used_at = now
+        return True
+
+
+def create_or_update_connection(
+    *,
+    user_id: str,
+    provider: str,
+    github_user_id: str | None = None,
+    github_login: str | None = None,
+    installation_id: str | None = None,
+    scopes: list[str] | None = None,
+    permissions: dict[str, Any] | None = None,
+    access_token: str | None = None,
+    refresh_token: str | None = None,
+    token_expires_at: datetime | None = None,
+    status: str = "active",
+    metadata: dict[str, Any] | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    now = _now()
+    with db_session(db_path) as session:
+        rec = session.scalar(select(GitHubConnection).where(GitHubConnection.user_id == user_id, GitHubConnection.provider == provider))
+        if rec is None:
+            rec = GitHubConnection(id=_new_id("ghc"), user_id=user_id, provider=provider, created_at=now)
+            session.add(rec)
+        rec.github_user_id = github_user_id
+        rec.github_login = github_login
+        rec.installation_id = installation_id
+        rec.scopes_json = scopes or []
+        rec.permissions_json = permissions or {}
+        if access_token is not None:
+            rec.access_token_encrypted = encrypt_secret(access_token)
+        if refresh_token is not None:
+            rec.refresh_token_encrypted = encrypt_secret(refresh_token)
+        rec.token_expires_at = token_expires_at
+        rec.status = status
+        rec.updated_at = now
+        rec.last_validated_at = now
+        rec.metadata_json = metadata or rec.metadata_json or {}
+        session.flush()
+        return _connection_dict(rec)
+
+
+def get_connection(user_id: str, provider: str = "github_app", db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        rec = session.scalar(select(GitHubConnection).where(GitHubConnection.user_id == user_id, GitHubConnection.provider == provider))
+        return _connection_dict(rec) if rec else None
+
+
+def list_connections(user_id: str, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    with db_session(db_path) as session:
+        rows = session.scalars(select(GitHubConnection).where(GitHubConnection.user_id == user_id).order_by(GitHubConnection.created_at.desc())).all()
+        return [_connection_dict(r) for r in rows]
+
+
+def disconnect_connection(user_id: str, provider: str = "github_app", db_path: str | Path | None = None) -> bool:
+    now = _now()
+    with db_session(db_path) as session:
+        rec = session.scalar(select(GitHubConnection).where(GitHubConnection.user_id == user_id, GitHubConnection.provider == provider))
+        if not rec:
+            return False
+        rec.status = "revoked"
+        rec.access_token_encrypted = None
+        rec.refresh_token_encrypted = None
+        rec.token_expires_at = None
+        rec.updated_at = now
+        return True
+
+
+def get_connection_token(user_id: str, provider: str = "github_app", db_path: str | Path | None = None) -> str | None:
+    with db_session(db_path) as session:
+        rec = session.scalar(select(GitHubConnection).where(GitHubConnection.user_id == user_id, GitHubConnection.provider == provider, GitHubConnection.status == "active"))
+        if not rec or not rec.access_token_encrypted:
+            return None
+        if rec.token_expires_at and rec.token_expires_at.replace(tzinfo=timezone.utc) <= _now():
+            return None
+        return decrypt_secret(rec.access_token_encrypted)
+
+
+def _connection_dict(r: GitHubConnection) -> dict[str, Any]:
+    return {
+        "id": r.id, "user_id": r.user_id, "provider": r.provider,
+        "github_user_id": r.github_user_id, "github_login": r.github_login,
+        "installation_id": r.installation_id, "scopes": r.scopes_json or [], "permissions": r.permissions_json or {},
+        "status": r.status, "token_expires_at": r.token_expires_at.isoformat() if r.token_expires_at else None,
+        "created_at": r.created_at.isoformat() if r.created_at else None, "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+        "last_validated_at": r.last_validated_at.isoformat() if r.last_validated_at else None,
+        "has_token": bool(r.access_token_encrypted),
+        "metadata": r.metadata_json or {},
+    }
+
+
+def upsert_repo_link(connection_id: str, user_id: str, repo: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
+    now = _now()
+    gh_id = str(repo.get("id") or repo.get("github_repo_id") or "")
+    if not gh_id:
+        raise ValueError("github repo id required")
+    with db_session(db_path) as session:
+        rec = session.scalar(select(GitHubRepoLink).where(GitHubRepoLink.connection_id == connection_id, GitHubRepoLink.github_repo_id == gh_id))
+        if rec is None:
+            rec = GitHubRepoLink(id=_new_id("ghr"), connection_id=connection_id, user_id=user_id, github_repo_id=gh_id, created_at=now)
+            session.add(rec)
+        rec.user_id = user_id
+        rec.owner_login = (repo.get("owner") or {}).get("login") or repo.get("owner_login") or ""
+        rec.name = repo.get("name") or rec.name or ""
+        rec.full_name = repo.get("full_name") or f"{rec.owner_login}/{rec.name}".strip("/")
+        rec.default_branch = repo.get("default_branch")
+        rec.private = bool(repo.get("private"))
+        rec.archived = bool(repo.get("archived"))
+        rec.disabled = bool(repo.get("disabled"))
+        rec.html_url = repo.get("html_url")
+        rec.clone_url = repo.get("clone_url")
+        rec.permissions_json = repo.get("permissions") or rec.permissions_json or {}
+        rec.last_synced_at = now
+        rec.sync_status = repo.get("sync_status") or "ok"
+        rec.sync_error = repo.get("sync_error")
+        rec.metadata_json = {**(rec.metadata_json or {}), **(repo.get("metadata") or {})}
+        rec.updated_at = now
+        session.flush()
+        return _repo_dict(rec)
+
+
+def list_repo_links(user_id: str, connection_id: str | None = None, q: str | None = None, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    with db_session(db_path) as session:
+        stmt = select(GitHubRepoLink).where(GitHubRepoLink.user_id == user_id)
+        if connection_id:
+            stmt = stmt.where(GitHubRepoLink.connection_id == connection_id)
+        if q:
+            like = f"%{q.lower()}%"
+            stmt = stmt.where(GitHubRepoLink.full_name.ilike(like))
+        rows = session.scalars(stmt.order_by(GitHubRepoLink.full_name.asc())).all()
+        return [_repo_dict(r) for r in rows]
+
+
+def get_repo_link(link_id: str, user_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        rec = session.get(GitHubRepoLink, link_id)
+        if not rec or rec.user_id != user_id:
+            return None
+        return _repo_dict(rec)
+
+
+def set_repo_link_selected(link_id: str, user_id: str, selected: bool, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        rec = session.get(GitHubRepoLink, link_id)
+        if not rec or rec.user_id != user_id:
+            return None
+        rec.selected = selected
+        rec.updated_at = _now()
+        session.flush()
+        return _repo_dict(rec)
+
+
+def _repo_dict(r: GitHubRepoLink) -> dict[str, Any]:
+    return {
+        "id": r.id, "connection_id": r.connection_id, "user_id": r.user_id, "local_repository_id": r.local_repository_id,
+        "github_repo_id": r.github_repo_id, "owner_login": r.owner_login, "name": r.name, "full_name": r.full_name,
+        "default_branch": r.default_branch, "private": bool(r.private), "archived": bool(r.archived), "disabled": bool(r.disabled),
+        "html_url": r.html_url, "clone_url": r.clone_url, "permissions": r.permissions_json or {},
+        "last_synced_at": r.last_synced_at.isoformat() if r.last_synced_at else None,
+        "last_commit_sha": r.last_commit_sha, "sync_status": r.sync_status, "sync_error": r.sync_error,
+        "selected": bool(r.selected), "metadata": r.metadata_json or {},
+    }
+
+
+def record_webhook_delivery(source: str, delivery_id: str, event: str, signature_valid: bool, payload: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
+    now = _now()
+    with db_session(db_path) as session:
+        existing = session.scalar(select(WebhookDelivery).where(WebhookDelivery.source == source, WebhookDelivery.delivery_id == delivery_id))
+        if existing:
+            return {"id": existing.id, "duplicate": True, "status": existing.status}
+        rec = WebhookDelivery(id=_new_id("whd"), source=source, delivery_id=delivery_id, event=event, signature_valid=signature_valid, payload_json=payload, received_at=now, status="received", attempt_count=1)
+        session.add(rec)
+        session.flush()
+        return {"id": rec.id, "duplicate": False, "status": rec.status}
+
+
+def mark_webhook_delivery(delivery_db_id: str, status: str, error: str | None = None, db_path: str | Path | None = None) -> None:
+    with db_session(db_path) as session:
+        rec = session.get(WebhookDelivery, delivery_db_id)
+        if not rec:
+            return
+        rec.status = status
+        rec.error = error
+        rec.processed_at = _now()

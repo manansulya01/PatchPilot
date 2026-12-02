@@ -84,6 +84,19 @@
             </form>
           </div>
           <div class="panel">
+            <div class="panel-head"><div><h2>GitHub integration</h2><p class="muted-text">Connect GitHub (PAT or OAuth if configured). Tokens stored encrypted.</p></div><button class="secondary-button" id="refresh-github">Refresh</button></div>
+            <div id="github-status" class="settings-message">Not connected.</div>
+            <form id="github-pat-form" class="repo-form">
+              <label for="github-pat">PERSONAL ACCESS TOKEN (read-only recommended)</label>
+              <input id="github-pat" type="password" placeholder="ghp_..." autocomplete="off">
+              <div class="run-row"><div></div><div class="panel-actions"><button type="button" class="secondary-button" id="github-oauth-btn">Start OAuth</button><button type="submit" class="primary-button" id="github-connect-btn">Connect PAT</button><button type="button" class="secondary-button" id="github-disconnect-btn">Disconnect</button></div></div>
+              <p id="github-form-message" class="settings-message" role="status"></p>
+            </form>
+            <div class="run-row"><div></div><button type="button" class="secondary-button" id="github-sync-btn">Sync repositories</button></div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>GitHub repository</th><th>Default branch</th><th>Visibility</th><th>Sync</th><th>Selected</th></tr></thead><tbody id="github-repos-body"></tbody></table></div>
+          </div>
+
+          <div class="panel">
             <div class="panel-head"><div><h2>Repositories</h2></div><button class="secondary-button" id="refresh-repos">Refresh</button></div>
             <div id="repos-loading" class="inline-loading">Loading repositories…</div>
             <div id="repos-error" class="inline-error hidden"></div>

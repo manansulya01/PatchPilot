@@ -97,7 +97,7 @@ function showView(viewId) {
   const labels = {"dashboard-view":"Dashboard","repositories-view":"Repositories","workspace-view":"Debug workspace"};
   $("crumb-current").textContent = labels[viewId] || "PatchPilot";
   if (viewId === "dashboard-view") loadDashboard();
-  if (viewId === "repositories-view") loadRepositories();
+  if (viewId === "repositories-view") { loadRepositories(); loadGithubStatus(); }
 }
 
 /* Dashboard */
@@ -468,11 +468,81 @@ function exportReport() {
   a.href = url; a.download = "patchpilot-evidence-report.json"; a.click(); URL.revokeObjectURL(url); toast("Evidence report exported.");
 }
 
+
+/* GitHub */
+async function loadGithubStatus() {
+  const statusEl = $("github-status");
+  const body = $("github-repos-body");
+  if (!statusEl || !body) return;
+  try {
+    const data = await api("/api/github/status");
+    const connected = data.connected;
+    statusEl.textContent = connected ? `Connected (${(data.connections||[]).filter(c=>c.status==="active").map(c=>c.github_login||c.provider).join(", ")})` : "Not connected.";
+    statusEl.classList.remove("error");
+    if (connected) await loadGithubRepos();
+    else body.innerHTML = '<tr><td colspan="5" class="muted-text">Connect GitHub to list repositories.</td></tr>';
+  } catch (e) {
+    statusEl.textContent = e.message; statusEl.classList.add("error");
+  }
+}
+async function loadGithubRepos() {
+  const body = $("github-repos-body");
+  if (!body) return;
+  try {
+    const data = await api("/api/github/repos?provider=pat");
+    const items = data.items || [];
+    if (!items.length) { body.innerHTML = '<tr><td colspan="5" class="muted-text">No repositories synced. Click Sync repositories.</td></tr>'; return; }
+    body.innerHTML = items.map(r => `<tr>
+      <td>${escapeHtml(r.full_name || "")}</td>
+      <td>${escapeHtml(r.default_branch || "-")}</td>
+      <td>${r.private ? "private" : "public"}</td>
+      <td>${escapeHtml(r.sync_status || "idle")}</td>
+      <td><input type="checkbox" data-gh-select="${escapeHtml(r.id)}" ${r.selected ? "checked" : ""}></td>
+    </tr>`).join("");
+    body.querySelectorAll("[data-gh-select]").forEach(cb => cb.addEventListener("change", async (ev) => {
+      try { await api(`/api/github/repos/${encodeURIComponent(ev.target.dataset.ghSelect)}/select?selected=${ev.target.checked}`, {method:"POST"}); }
+      catch (e) { toast(e.message, true); ev.target.checked = !ev.target.checked; }
+    }));
+  } catch (e) { body.innerHTML = `<tr><td colspan="5" class="muted-text">${escapeHtml(e.message)}</td></tr>`; }
+}
+async function connectGithubPat(event) {
+  event.preventDefault();
+  const msg = $("github-form-message"); msg.textContent = ""; msg.classList.remove("error");
+  const token = $("github-pat").value.trim();
+  if (!token) { msg.textContent = "Enter a token."; msg.classList.add("error"); return; }
+  try {
+    await api("/api/github/connect/pat", {method:"POST", body: JSON.stringify({token, provider:"pat"})});
+    $("github-pat").value = ""; toast("GitHub connected."); await loadGithubStatus();
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+async function startGithubOAuth() {
+  const msg = $("github-form-message"); msg.textContent = ""; msg.classList.remove("error");
+  try {
+    const data = await api("/api/github/oauth/start", {method:"POST"});
+    window.open(data.url, "_blank", "noopener");
+    msg.textContent = "OAuth started. Complete it in the opened tab, then refresh.";
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+async function disconnectGithub() {
+  if (!confirm("Disconnect GitHub? Stored tokens will be removed.")) return;
+  try { await api("/api/github/disconnect?provider=pat", {method:"POST"}); toast("GitHub disconnected."); await loadGithubStatus(); }
+  catch (e) { toast(e.message, true); }
+}
+async function syncGithubRepos() {
+  const msg = $("github-form-message"); msg.textContent = ""; msg.classList.remove("error");
+  try { await api("/api/github/repos/sync?provider=pat", {method:"POST"}); toast("GitHub repositories synced."); await loadGithubRepos(); }
+  catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
 /* Events */
 document.querySelectorAll(".nav-item[data-view]").forEach(btn => btn.addEventListener("click", () => showView(btn.dataset.view)));
 $("refresh-dashboard").addEventListener("click", loadDashboard);
 $("refresh-repos").addEventListener("click", loadRepositories);
 $("add-repo-form").addEventListener("submit", addRepository);
+$("refresh-github")?.addEventListener("click", loadGithubStatus);
+$("github-pat-form")?.addEventListener("submit", connectGithubPat);
+$("github-oauth-btn")?.addEventListener("click", startGithubOAuth);
+$("github-disconnect-btn")?.addEventListener("click", disconnectGithub);
+$("github-sync-btn")?.addEventListener("click", syncGithubRepos);
 $("run-scan-btn").addEventListener("click", runScan);
 $("refresh-findings").addEventListener("click", loadFindings);
 $("close-finding-detail").addEventListener("click", () => $("finding-detail-panel").classList.add("hidden"));
@@ -515,4 +585,4 @@ document.addEventListener("keydown", (event) => {
 
 updateEditorMeta();
 refreshConfig();
-refreshAuth().then((ok) => { if (ok) loadDashboard(); });
+refreshAuth().then((ok) => { if (ok) { loadDashboard(); } });
