@@ -1,0 +1,157 @@
+# PatchPilot Development Log
+
+## Milestone 1 - Complete repository intelligence (initial pass)
+
+- Date: 2026-12-01 (local development)
+- Milestone name: Milestone 1 - Complete repository intelligence
+- Implemented features:
+  - Expanded repository manifest parsing for Python: `requirements*.txt` / `requirements*.in` variants (broadened), `pyproject.toml` (PEP 621, PEP 735 `dependency-groups`, Poetry deps/groups), `setup.cfg` (`install_requires`, extras), `Pipfile`, plus detection of `setup.py` as incomplete/static-only.
+  - Expanded lockfile interpretation: `package-lock.json` / `npm-shrinkwrap.json` (v1/v2/v3), `yarn.lock` (v1/berry conservative), `pnpm-lock.yaml` (when PyYAML available), `Pipfile.lock`, `uv.lock`, `poetry.lock`, `pdm.lock` where applicable.
+  - Dependency scope classification: `DIRECT`, `TRANSITIVE` (only when lockfile evidence supports, e.g. npm lockfile v1 nested), and `UNKNOWN` when evidence is insufficient (no false transitive claims; truncated inventories force `UNKNOWN` for unmatched resolved packages).
+  - Workspace/monorepo signals: npm workspaces in `package.json`, `pnpm-workspace.yaml`, `lerna.json`, `nx.json`, `turbo.json`, `uv` workspace patterns, Poetry package patterns recorded in inventory output.
+  - Detection/reporting of unsupported manifests (e.g. `pom.xml`, `go.mod`) and incomplete parsing cases (setup.py, malformed files, reference files like `-r`) in structured output.
+  - Structured inventory additions: `schema_version`, `workspaces`, `unsupported_manifests`, `incomplete` (bounded), improved limitations text and traceable evidence on dependencies.
+- Files changed:
+  - `repository_scanner.py` (major expansion)
+  - `dependency_scope.py` (scope model: DIRECT/TRANSITIVE/UNKNOWN with evidence rules)
+  - `tests/test_dependency_scope.py` (updated expectations)
+  - `tests/test_repository_scanner_milestone1.py` (new)
+- Tests executed:
+  - `.venv\Scripts\python.exe -m pytest -q`
+- Test results:
+  - 61 passed, 1 warning (Starlette TestClient deprecation warning from transitive dependency) in local run.
+- Commit SHA:
+  - `4ba20f7` (milestone code), `8f075f2` (log SHA record), `46617512850` CI run confirmed green for pushed branch.
+- CI result:
+  - GitHub Actions `Tests` run `46617512850` (pull_request, product/autonomous-maintenance-engine) completed: **success**.
+- Known limitations:
+  - Yarn/pnpm parsing is conservative; direct/transitive classification is not inferred from those lockfiles alone in many cases.
+  - npm constraint ranges are not evaluated (recorded as `UNKNOWN`) to avoid false compatibility claims.
+  - Setup.py is detected but not executed or statically deeply analyzed.
+  - Workspace members are scanned if present under root via filesystem walk, but external/out-of-root workspace expansion is not performed.
+- Next milestone:
+  - Milestone 2 - Maintenance findings engine (structured findings with evidence, dedupe, lifecycle).
+## Milestone 2 - Maintenance findings engine (initial pass)
+
+- Date: 2026-12-01 (local development)
+- Milestone name: Milestone 2 - Maintenance findings engine
+- Implemented features:
+  - Added versioned findings schema (`schema_version` 1.0) with stable deterministic IDs, categories, severity/confidence, evidence, source files, explanation, recommended action, verification status, first/last detected timestamps, and status.
+  - Deterministic findings engine (`findings.engine.build_findings`) consuming repository inventory and optional dependency update/advisory inputs.
+  - Detection for: outdated dependencies (from registry comparison input), invalid/outside-declared constraints, missing lockfiles (evidence-based), malformed lockfiles/manifests, unsupported manifests, incomplete/truncated inventory, missing/broken test configuration signals (low confidence where appropriate), missing GitHub Actions workflow signal (low confidence/info), and basic unsupported runtime constraint signal.
+  - Security advisory integration: normalized advisory input support in engine; OSV opt-in client (`findings.advisories.query_osv_for_resolved_dependencies`) with timeout/size/error handling and tests. No vulnerability finding is created without an advisory match.
+  - CLI: `scripts/scan_repository.py --findings` generates `findings_report`.
+- Files changed:
+  - `findings/__init__.py`, `findings/schema.py`, `findings/engine.py`, `findings/advisories.py`
+  - `scripts/scan_repository.py`
+  - `tests/test_findings_engine.py`, `tests/test_findings_milestone2.py`, `tests/test_advisories.py`
+  - `docs/FINDINGS_SCHEMA.md`, `README.md`, `docs/ROADMAP.md`, `.github/workflows/tests.yml`
+- Tests executed:
+  - `.venv\Scripts\python.exe -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings tests scripts`
+  - `.venv\Scripts\python.exe -m pytest -q`
+- Test results:
+  - 79 passed, 1 warning (Starlette TestClient deprecation warning).
+- Commit SHA:
+  - `d7579aa` (milestone code commit)
+- CI result:
+  - GitHub Actions `Tests` run `46628707285` (pull_request) completed: **success**.
+- Known limitations:
+  - Advisory integration currently includes OSV opt-in client and normalized advisory ingestion; GitHub Advisory DB/npm audit/PyPI-specific advisory enrichment not fully integrated yet.
+  - Findings are generated per-scan; persistence/dedup lifecycle across scans is planned for Milestone 4.
+  - Test/CI/runtime detections are conservative and evidence-based; low-confidence signals are labeled accordingly.
+- Next milestone:
+  - Milestone 3 - Repository dashboard and user experience (real backend-backed UI).
+
+
+## Milestone 3 - Repository dashboard and UX (with Milestone 4 persistence/API foundations)
+
+- Date: 2026-12-01 (local development)
+- Milestone name: Milestone 3 (+ Milestone 4 foundations)
+- Implemented features:
+  - SQLite persistence foundation (`core/db.py`, `core/store.py`) with schema migrations, repositories/scans/findings tables, and per-test DB isolation.
+  - Repository intelligence API: dashboard summary, repository CRUD, scan trigger (background task), scan history, findings list/detail with filters/search/pagination.
+  - Scan orchestration service (`core/scan_service.py`) wiring scanner + dependency updates + findings engine into persisted scan records and finding lifecycle updates (open/resolved/dismissed preserved).
+  - Dashboard UI: repository overview/stats, recent scans, repository workspace with findings/inventory/history tabs, finding detail/evidence viewer, scan trigger, loading/empty/error states; existing debug workspace preserved.
+- Files changed:
+  - `app.py`, `core/*`, `static/index.html`, `static/app.js`, `static/styles.css`
+  - `tests/conftest.py`, `tests/test_repository_api.py`
+  - `.github/workflows/tests.yml`, `.gitignore`, docs updates
+- Tests executed:
+  - `node --check static/app.js`
+  - `.venv\Scripts\python.exe -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings core tests scripts`
+  - `.venv\Scripts\python.exe -m pytest -q`
+- Test results:
+  - 83 passed, 3 warnings (Starlette TestClient deprecation, FastAPI on_event deprecation).
+- Commit SHA:
+  - `26bcbf0` (milestone code commit)
+- CI result:
+  - GitHub Actions `Tests` run `46631633018` (pull_request) completed: **success**.
+- Known limitations:
+  - Local SQLite only; PostgreSQL, full auth/org ownership, retention config, audit logs, and broader Milestone 4 hardening are not complete.
+  - Dashboard uses local repository paths (no GitHub App integration yet).
+  - Scan runs in-process background task (no dedicated worker queue yet).
+  - Finding dismissal/snooze/repair workflows not implemented.
+- Next milestone:
+  - Complete remaining Milestone 4 backend/persistence requirements, then Milestone 5 GitHub integration.
+
+
+## Milestone 4 (in progress) - Backend and persistence hardening (partial checkpoint)
+
+- Date: 2026-12-02 (local development)
+- Milestone name: Milestone 4 (partial)
+- Implemented features:
+  - SQLAlchemy-based persistence layer with SQLite default and `PATCHPILOT_DATABASE_URL`/`DATABASE_URL` PostgreSQL compatibility (sqlite fallback), with schema creation via `Base.metadata.create_all` (Alembic migration files not yet added).
+  - Auth: local user model, PBKDF2 password hashing, bearer sessions, register/login/logout/me endpoints, audit events for auth/repo/scan actions.
+  - Authorization: repository ownership enforced; dashboard and repository endpoints scoped by authenticated user; API tests updated for auth and user isolation.
+  - Frontend auth gate added (login/register, token stored in localStorage, Authorization header usage).
+- Files changed (key): `core/db.py`, `core/models.py`, `core/store.py`, `app.py`, `requirements.txt`, `static/app.js`, `static/index.html`, `tests/conftest.py`, `tests/test_repository_api.py`.
+- Tests executed: `node --check static/app.js`, `python -m compileall ...`, `python -m pytest -q`.
+- Test results: 83 passed, 3 warnings.
+- Known gaps (remaining Milestone 4 items): full Alembic migration setup + migration tests, structured config module, retention config, expanded audit coverage, backup/recovery docs, API docs (OpenAPI enhancements), and further security hardening.
+- Next step: add Alembic baseline migrations and continue through remaining Milestone 4 items, then Milestone 5 GitHub integration.
+
+
+## 2026-12-02 - Milestone 4 completion checkpoint (Backend and Persistence Hardening)
+
+- Date: 2026-12-02
+- Milestone: Milestone 4 (Backend and Persistence Hardening)
+- Implemented features:
+  - Centralized configuration (`core/config.py`) with env validation and safe defaults (session TTL, login rate limit, audit retention, scan worker, bootstrap admin, registration/CORS).
+  - Alembic migrations: `0001_baseline`, `0002_durable_scan_jobs` (scan job fields/params). `init_db` stamps legacy create_all DBs and upgrades to head; preserves existing data.
+  - Consistent API error schema via FastAPI exception handlers: `{"error":{"code","message","details","request_id"},"detail":...}` plus validation 422 details.
+  - Auth hardening: bearer sessions with expiry, logout/logout-all revocation, login rate limiting, secure bootstrap admin env vars, registration toggle, security headers, optional CORS config.
+  - Audit: expanded events (auth register/login/fail/rate_limited/logout/logout-all, repo create/delete, scan queued/completed/failed, audit prune), audit query API with user/admin access control, configurable retention and prune endpoint.
+  - Durable scan jobs: DB-queued scans with params, worker thread, heartbeat, stale recovery, startup interrupted-scan requeue/retry; inline mode for deterministic tests.
+  - Backup/recovery documentation for SQLite and PostgreSQL (`docs/BACKUP_RECOVERY.md`); API documentation (`docs/API.md`) and OpenAPI tags.
+  - Multi-user isolation enforced across repos/scans/findings/audit.
+- Files changed/added: `core/config.py`, `core/db.py`, `core/models.py`, `core/store.py`, `core/scan_worker.py`, `core/scan_service.py`, `app.py`, `alembic.ini`, `alembic/env.py`, `alembic/script.py.mako`, `alembic/versions/*`, `tests/conftest.py`, `tests/test_migrations.py`, `tests/test_milestone4_hardening.py`, `tests/test_backup_restore.py`, `docs/API.md`, `docs/BACKUP_RECOVERY.md`, `docs/DEVELOPMENT_LOG.md`, `requirements.txt`.
+- Tests executed:
+  - `node --check static/app.js` — pass
+  - `python -m compileall -q app.py patch_guard.py dependency_scope.py dependency_updates.py repository_scanner.py findings core tests scripts alembic` — pass
+  - `python -m pytest -q` — 99 passed, 1 skipped, 5 warnings
+  - `python -m pytest tests/test_migrations.py -k "not postgres" -q` — 3 passed
+  - `python -m pytest tests/test_migrations.py -k postgres -q` with `PATCHPILOT_TEST_DATABASE_URL=postgresql+psycopg://test:test@127.0.0.1:55434/patchpilot` (Docker postgres:16-alpine) — 1 passed
+  - `python -m pytest tests/test_milestone4_hardening.py tests/test_backup_restore.py -q` — 13 passed
+- Test results: all listed checks passed; Postgres migration/init validated locally against Docker Postgres. Warnings are pre-existing Starlette/FastAPI deprecations.
+- Known issues: scan worker is in-process thread (durable DB queue + recovery, but not a separate distributed worker service); full PostgreSQL validation in CI not configured; frontend still minimal for auth/admin audit management.
+- Commit: `9c22f3b9d41a0f078e3a076c006ecaf5ace9f84b`
+- CI: GitHub Actions Tests run 46871075692 (pull_request) — success.
+- Next step: Milestone 5 — GitHub integration (GitHub App/OAuth, repo connection/sync, webhooks) with mocks/tests where live credentials unavailable.
+
+
+## 2026-12-02 - Milestone 5 checkpoint (GitHub integration foundations)
+
+- Date: 2026-12-02
+- Milestone: Milestone 5 (GitHub integration) - foundation checkpoint
+- Implemented features:
+  - DB models/migration `0003_github_integration`: GitHub connections (encrypted tokens), repo links, webhook deliveries (durable/dedup), OAuth states.
+  - Token encryption (`core/crypto.py`, Fernet; key from `PATCHPILOT_TOKEN_ENCRYPTION_KEY` or local dev key file).
+  - GitHub API client (`core/github_api.py`) with httpx, PAT validation, repo listing, OAuth URL/exchange helpers.
+  - API endpoints: `/api/github/status`, `/api/github/connect/pat`, `/api/github/oauth/start`, `/api/github/oauth/callback`, `/api/github/disconnect`, `/api/github/repos`, `/api/github/repos/sync`, `/api/github/repos/{link_id}/select`, `/api/webhooks/github`.
+  - Webhook signature verification (HMAC SHA256), delivery dedup by delivery ID, durable storage, invalid-signature rejection, basic push-event scan triggering for selected repos with local repository link.
+  - Frontend GitHub integration panel (connect PAT, start OAuth, sync, disconnect, repo list/select).
+- Files changed/added: `core/config.py`, `core/models.py`, `core/crypto.py`, `core/github_api.py`, `core/github_store.py`, `app.py`, `alembic/versions/0003_github_integration.py`, `static/index.html`, `static/app.js`, `tests/test_github_integration.py`, `requirements.txt`, docs.
+- Tests executed: `node --check static/app.js`, `python -m compileall -q app.py core alembic tests`, `python -m pytest -q`.
+- Test results: 104 passed, 1 skipped, 5 warnings; node --check and compileall pass.
+- Known limitations / not live-validated: no live GitHub App credentials in environment; OAuth/App live flow not validated; repo clone/materialization and full sync deletion/rename handling are partial; webhook retry worker is basic; read/write permission escalation controls for PR milestone not yet implemented.
+- Next step: harden M5 (sync edge cases, app install flow, repo materialization, more tests), then Milestone 6 investigation engine.
