@@ -134,4 +134,6 @@
   - `python -m pytest tests/test_milestone4_hardening.py tests/test_backup_restore.py -q` — 13 passed
 - Test results: all listed checks passed; Postgres migration/init validated locally against Docker Postgres. Warnings are pre-existing Starlette/FastAPI deprecations.
 - Known issues: scan worker is in-process thread (durable DB queue + recovery, but not a separate distributed worker service); full PostgreSQL validation in CI not configured; frontend still minimal for auth/admin audit management.
+- Commit: `9c22f3b9d41a0f078e3a076c006ecaf5ace9f84b`
+- CI: GitHub Actions Tests run 46871075692 (pull_request) — success.
 - Next step: Milestone 5 — GitHub integration (GitHub App/OAuth, repo connection/sync, webhooks) with mocks/tests where live credentials unavailable.
