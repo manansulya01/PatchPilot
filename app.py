@@ -41,6 +41,7 @@ from core.github_store import (
     verify_github_webhook_signature,
 )
 from core.github_workspace import materialize_repo
+from core.investigations import create_investigation, get_investigation, list_investigations
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -86,6 +87,7 @@ app = FastAPI(
         {"name": "repositories", "description": "Repository management and scans"},
         {"name": "findings", "description": "Finding queries"},
         {"name": "github", "description": "GitHub integration, sync, and webhooks"},
+        {"name": "investigations", "description": "Evidence-backed investigations"},
         {"name": "system", "description": "Health/config"},
     ],
 )
@@ -827,6 +829,41 @@ def repositories_finding_detail(repo_id: str, finding_key: str, user: dict = Dep
     if not finding:
         raise HTTPException(404, "Finding not found.")
     return finding
+
+
+# --- Investigations (Milestone 6) ---
+
+
+@app.post("/api/repositories/{repo_id}/findings/{finding_key:path}/investigations", status_code=201, tags=["investigations"])
+def investigation_create(repo_id: str, finding_key: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        inv = create_investigation(repo_id, finding_key, user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    record_audit_event("investigation.created", "investigation", inv["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "finding_key": finding_key})
+    return inv
+
+
+@app.get("/api/repositories/{repo_id}/investigations", tags=["investigations"])
+def investigations_list(repo_id: str, finding_key: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_investigations(repo_id, finding_key=finding_key, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/investigations/{investigation_id}", tags=["investigations"])
+def investigation_get(repo_id: str, investigation_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    inv = get_investigation(repo_id, investigation_id)
+    if not inv:
+        raise HTTPException(404, "Investigation not found.")
+    return inv
 
 
 # --- GitHub integration (Milestone 5) ---

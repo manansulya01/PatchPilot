@@ -215,3 +215,26 @@ class OAuthState(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Investigation(Base):
+    __tablename__ = "investigations"
+    __table_args__ = (Index("idx_investigations_repo_finding", "repository_id", "finding_key"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    scan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="COMPLETED")
+    schema_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    facts_json: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_json: Mapped[list] = mapped_column(JSON, default=list)
+    hypotheses_json: Mapped[list] = mapped_column(JSON, default=list)
+    recommendations_json: Mapped[list] = mapped_column(JSON, default=list)
+    unknowns_json: Mapped[list] = mapped_column(JSON, default=list)
+    confidence: Mapped[str] = mapped_column(String(16), default="MEDIUM")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

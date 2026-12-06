@@ -170,3 +170,18 @@
 - Test results: 105 passed, 1 skipped, 5 warnings.
 - Known limitations: live GitHub App/OAuth/webhook validation requires real credentials/callback/webhook config; clone uses local git and supports https/file; webhook retry/backoff worker is still basic; no write-permission PR flow yet.
 - Next step: Milestone 6 investigation engine.
+
+
+## 2026-12-06 - Milestone 6 foundation checkpoint (investigations)
+
+- Date: 2026-12-06
+- Milestone: Milestone 6 (foundation)
+- Implemented features:
+  - `investigations` table/migration `0004_investigations`.
+  - Deterministic investigation service (`core/investigations.py`) collecting facts/evidence/hypotheses/recommendations/unknowns from stored finding + repo files.
+  - API endpoints: create/list/get investigations (owner-scoped).
+  - Test: investigation created for real scan finding.
+- Tests executed: python -m compileall -q app.py core alembic tests; python -m pytest -q.
+- Test results: 106 passed, 1 skipped, 5 warnings.
+- Known limitations: no investigation UI yet; no AI explanation flow; no comparison view; evidence collection is deterministic/minimal (foundation).
+- Next step: expand M6 UI/history/comparisons and continue M7-M10.
