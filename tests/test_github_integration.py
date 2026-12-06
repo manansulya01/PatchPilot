@@ -107,3 +107,32 @@ def test_github_repos_requires_connection():
     assert r.status_code == 200
     assert r.json()["connected"] is False
     assert r.json()["items"] == []
+
+
+def test_github_materialize_local_git_repo(tmp_path, monkeypatch):
+    # Create a local git repo to clone via file:// (no network)
+    import subprocess, os
+    repo = tmp_path / "src"
+    repo.mkdir()
+    (repo / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    subprocess.check_call(["git", "init"], cwd=repo)
+    subprocess.check_call(["git", "config", "user.email", "t@example.com"], cwd=repo)
+    subprocess.check_call(["git", "config", "user.name", "Test"], cwd=repo)
+    subprocess.check_call(["git", "add", "."], cwd=repo)
+    subprocess.check_call(["git", "commit", "-m", "init"], cwd=repo)
+    branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo, text=True).strip()
+
+    c = TestClient(app)
+    headers, user = _auth(c, "ghmat@example.com")
+    # create connection + repo link directly
+    from core.github_store import create_or_update_connection, upsert_repo_link
+    conn = create_or_update_connection(user_id=user["id"], provider="pat", github_login="local", access_token="x", status="active")
+    link = upsert_repo_link(conn["id"], user["id"], {"id": 999, "name": "src", "full_name": "local/src", "default_branch": branch, "clone_url": repo.as_uri(), "owner": {"login": "local"}})
+    r = c.post(f"/api/github/repos/{link['id']}/materialize", headers=headers)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["repository"]["id"]
+    assert data["commit_sha"]
+    # repo can be scanned
+    r2 = c.post(f"/api/repositories/{data['repository']['id']}/scans", json={"check_updates": False}, headers=headers)
+    assert r2.status_code == 202

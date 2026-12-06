@@ -22,7 +22,7 @@ from core.config import get_settings, reset_settings_cache
 from core.db import init_db
 from core.scan_service import run_repository_scan
 from core.scan_worker import get_scan_worker, start_scan_worker, stop_scan_worker
-from core.github_api import GitHubAPIError, GitHubClient, build_github_oauth_url, exchange_github_oauth_code
+from core.github_api import GitHubAPIError, GitHubClient, build_github_oauth_url, exchange_github_oauth_code, generate_github_app_jwt, get_installation_access_token, list_installation_repos
 from core.github_store import (
     consume_oauth_state,
     create_or_update_connection,
@@ -30,6 +30,7 @@ from core.github_store import (
     get_connection,
     get_connection_token,
     get_repo_link,
+    link_local_repository,
     list_connections,
     list_repo_links,
     mark_webhook_delivery,
@@ -39,6 +40,7 @@ from core.github_store import (
     upsert_repo_link,
     verify_github_webhook_signature,
 )
+from core.github_workspace import materialize_repo
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -922,6 +924,39 @@ def github_oauth_callback(code: str | None = None, state: str | None = None, err
     return {"ok": True, "connection": conn, "message": "GitHub connected. You can close this window and return to PatchPilot."}
 
 
+class GitHubAppConnectRequest(BaseModel):
+    installation_id: str = Field(min_length=1, max_length=64)
+
+
+@app.post("/api/github/connect/app", tags=["github"])
+def github_connect_app(req: GitHubAppConnectRequest, request: Request, user: dict = Depends(get_current_user)):
+    try:
+        token_payload = get_installation_access_token(req.installation_id.strip())
+    except (GitHubAPIError, ValueError) as exc:
+        record_audit_event("github.connect.failed", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"provider": "github_app", "error": str(exc)[:300]})
+        raise HTTPException(400, f"GitHub App installation connection failed: {exc}") from None
+    access_token = token_payload.get("token")
+    expires_at = token_payload.get("expires_at")
+    exp_dt = None
+    if expires_at:
+        try:
+            from datetime import datetime
+            exp_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+        except Exception:
+            exp_dt = None
+    conn = create_or_update_connection(
+        user_id=user["id"], provider="github_app",
+        installation_id=req.installation_id.strip(),
+        access_token=access_token,
+        token_expires_at=exp_dt,
+        permissions=token_payload.get("permissions") or {},
+        status="active",
+        metadata={"source": "github_app_installation"},
+    )
+    record_audit_event("github.connect", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"provider": "github_app", "installation_id": req.installation_id.strip()})
+    return {"connection": conn}
+
+
 @app.post("/api/github/disconnect", tags=["github"])
 def github_disconnect(request: Request, provider: str = Query(default="pat"), user: dict = Depends(get_current_user)):
     ok = disconnect_connection(user["id"], provider=provider)
@@ -947,18 +982,48 @@ def github_repos_sync(request: Request, provider: str = Query(default="pat"), us
         raise HTTPException(400, "No active GitHub connection.")
     token = get_connection_token(user["id"], provider=provider)
     if not token:
-        raise HTTPException(400, "GitHub token unavailable or expired.")
-    client = GitHubClient(token=token)
+        # For GitHub App, try to refresh installation token if configured
+        if provider == "github_app" and conn.get("installation_id"):
+            try:
+                token_payload = get_installation_access_token(str(conn["installation_id"]))
+                access_token = token_payload.get("token")
+                expires_at = token_payload.get("expires_at")
+                exp_dt = None
+                if expires_at:
+                    from datetime import datetime
+                    exp_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                create_or_update_connection(user_id=user["id"], provider="github_app", installation_id=str(conn["installation_id"]), access_token=access_token, token_expires_at=exp_dt, permissions=token_payload.get("permissions") or {}, status="active", metadata={"source": "github_app_installation_refresh"})
+                token = access_token
+            except Exception as exc:
+                raise HTTPException(400, f"GitHub token unavailable or expired: {exc}") from None
+        else:
+            raise HTTPException(400, "GitHub token unavailable or expired.")
     try:
-        repos = client.list_repos()
+        if provider == "github_app":
+            repos = list_installation_repos(token)
+        else:
+            client = GitHubClient(token=token)
+            repos = client.list_repos()
     except GitHubAPIError as exc:
         record_audit_event("github.sync.failed", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"status_code": exc.status_code})
         raise HTTPException(502, f"GitHub repo sync failed: {exc}") from None
     synced = []
+    seen_ids = set()
     for r in repos:
+        seen_ids.add(str(r.get("id")))
         synced.append(upsert_repo_link(conn["id"], user["id"], r))
-    record_audit_event("github.sync", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"count": len(synced)})
-    return {"items": synced, "count": len(synced)}
+    # Mark missing repos as inaccessible/not_seen (do not delete history)
+    from core.db import db_session
+    from core.models import GitHubRepoLink
+    from sqlalchemy import select as _select
+    with db_session() as session:
+        existing = session.scalars(_select(GitHubRepoLink).where(GitHubRepoLink.connection_id == conn["id"], GitHubRepoLink.user_id == user["id"])).all()
+        for rec in existing:
+            if str(rec.github_repo_id) not in seen_ids:
+                rec.sync_status = "inaccessible"
+                rec.sync_error = "Not returned by latest GitHub sync (deleted, renamed, transferred, or access removed)."
+    record_audit_event("github.sync", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"count": len(synced), "missing_marked": True})
+    return {"items": list_repo_links(user["id"], connection_id=conn["id"]), "count": len(synced)}
 
 
 @app.post("/api/github/repos/{link_id}/select", tags=["github"])
@@ -967,6 +1032,42 @@ def github_repo_select(link_id: str, selected: bool = Query(default=True), user:
     if not rec:
         raise HTTPException(404, "GitHub repository link not found.")
     return {"item": rec}
+
+
+@app.post("/api/github/repos/{link_id}/materialize", tags=["github"])
+def github_repo_materialize(link_id: str, request: Request, user: dict = Depends(get_current_user)):
+    link = get_repo_link(link_id, user["id"])
+    if not link:
+        raise HTTPException(404, "GitHub repository link not found.")
+    # Use the link's owning connection
+    token = None
+    from core.db import db_session
+    from core.models import GitHubConnection
+    from sqlalchemy import select as _select
+    with db_session() as session:
+        conn_rec = session.get(GitHubConnection, link.get("connection_id"))
+        conn_provider = conn_rec.provider if conn_rec and conn_rec.user_id == user["id"] else None
+    if conn_provider:
+        token = get_connection_token(user["id"], provider=conn_provider)
+    if not link.get("clone_url"):
+        raise HTTPException(400, "Repository has no clone URL.")
+    try:
+        result = materialize_repo(user_id=user["id"], link_id=link["id"], full_name=link["full_name"], clone_url=link["clone_url"], default_branch=link.get("default_branch"), token=token)
+    except Exception as exc:
+        record_audit_event("github.materialize.failed", "github_repo_link", link_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"error": str(exc)[:300]})
+        raise HTTPException(400, f"Repository materialization failed: {str(exc)[:300]}") from None
+    # create or reuse local repository record
+    from core.store import list_repositories, create_repository
+    existing = None
+    for r in list_repositories(owner_id=user["id"]):
+        if r.get("path") == result["path"]:
+            existing = r
+            break
+    if existing is None:
+        existing = create_repository(name=link.get("full_name") or link.get("name") or "github-repo", path=result["path"], owner_id=user["id"])
+    updated = link_local_repository(link_id, user["id"], existing["id"], commit_sha=result.get("commit_sha"))
+    record_audit_event("github.materialize", "github_repo_link", link_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"local_repository_id": existing["id"], "commit_sha": result.get("commit_sha")})
+    return {"ok": True, "repository": existing, "link": updated, "commit_sha": result.get("commit_sha")}
 
 
 @app.post("/api/webhooks/github", tags=["github"])

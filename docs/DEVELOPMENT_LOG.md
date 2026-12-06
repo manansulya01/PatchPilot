@@ -155,3 +155,18 @@
 - Test results: 104 passed, 1 skipped, 5 warnings; node --check and compileall pass.
 - Known limitations / not live-validated: no live GitHub App credentials in environment; OAuth/App live flow not validated; repo clone/materialization and full sync deletion/rename handling are partial; webhook retry worker is basic; read/write permission escalation controls for PR milestone not yet implemented.
 - Next step: harden M5 (sync edge cases, app install flow, repo materialization, more tests), then Milestone 6 investigation engine.
+
+
+## 2026-12-06 - Milestone 5 hardening checkpoint
+
+- Date: 2026-12-06
+- Milestone: Milestone 5 hardening
+- Implemented features:
+  - GitHub App installation token flow (JWT RS256) and `/api/github/connect/app`; installation token refresh on sync when expired.
+  - Sync hardening: installation-repo listing for app tokens, missing-repo marking as inaccessible (no deletion), audit/error handling.
+  - Managed workspace materialization (`core/github_workspace.py`) with safe https/file clone, no token in URL, git askpass, workspace path containment; `/api/github/repos/{link_id}/materialize` creates/links local Repository for scanning.
+  - GitHub integration docs (`docs/GITHUB_INTEGRATION.md`).
+- Tests executed: node --check static/app.js; python -m compileall -q app.py core tests; python -m pytest -q.
+- Test results: 105 passed, 1 skipped, 5 warnings.
+- Known limitations: live GitHub App/OAuth/webhook validation requires real credentials/callback/webhook config; clone uses local git and supports https/file; webhook retry/backoff worker is still basic; no write-permission PR flow yet.
+- Next step: Milestone 6 investigation engine.

@@ -210,6 +210,19 @@ def set_repo_link_selected(link_id: str, user_id: str, selected: bool, db_path: 
         return _repo_dict(rec)
 
 
+def link_local_repository(link_id: str, user_id: str, local_repository_id: str, commit_sha: str | None = None, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        rec = session.get(GitHubRepoLink, link_id)
+        if not rec or rec.user_id != user_id:
+            return None
+        rec.local_repository_id = local_repository_id
+        if commit_sha:
+            rec.last_commit_sha = commit_sha
+        rec.updated_at = _now()
+        session.flush()
+        return _repo_dict(rec)
+
+
 def _repo_dict(r: GitHubRepoLink) -> dict[str, Any]:
     return {
         "id": r.id, "connection_id": r.connection_id, "user_id": r.user_id, "local_repository_id": r.local_repository_id,
