@@ -28,6 +28,22 @@ def _env_int(name: str, default: int, *, minimum: int | None = None, maximum: in
     return value
 
 
+def _env_float(name: str, default: float, *, minimum: float | None = None, maximum: float | None = None) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        value = default
+    else:
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError(f"{name} must be a number") from exc
+    if minimum is not None and value < minimum:
+        raise ValueError(f"{name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"{name} must be <= {maximum}")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     app_env: str
@@ -52,7 +68,8 @@ class Settings:
     github_webhook_secret: str | None
     github_redirect_uri: str | None
     github_api_base: str
-    token_encryption_key: str | None
+    github_api_timeout_seconds: float = 20.0
+    token_encryption_key: str | None = None
 
 
 _SETTINGS: Settings | None = None
@@ -87,6 +104,7 @@ def load_settings() -> Settings:
         github_webhook_secret=os.getenv("PATCHPILOT_GITHUB_WEBHOOK_SECRET"),
         github_redirect_uri=os.getenv("PATCHPILOT_GITHUB_REDIRECT_URI"),
         github_api_base=os.getenv("PATCHPILOT_GITHUB_API_BASE", "https://api.github.com").rstrip("/"),
+        github_api_timeout_seconds=_env_float("PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS", 20.0, minimum=1.0, maximum=120.0),
         token_encryption_key=os.getenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY"),
     )
 

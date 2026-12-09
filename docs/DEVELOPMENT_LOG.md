@@ -199,3 +199,20 @@
 - Test results: 106 passed, 1 skipped, 5 warnings.
 - Commit: `0b43e11` (webhook reliability); CI [48264363537](https://github.com/manansulya01/PatchPilot/actions/runs/48264363537) success (tested SHA `0b43e1172f4a38820b9a7c14f6ab662ea235bf0b`).
 - Next step: finish M6 investigation UI/history/comparison, then M7 repair planning.
+
+## 2026-12-09 - M6 investigations UI/AI explanation, webhook retry worker, M5 hardening
+
+- Date: 2026-12-09
+- Milestone: Milestone 6 (investigation UI + AI explanation), Milestone 5 (webhook retry worker, rate-limit/timeout handling, rename reconciliation, askpass hardening)
+- Implemented features:
+  - Investigation comparison endpoint + frontend history/comparison UI.
+  - Evidence-bound AI explanation endpoint (POST .../investigations/{id}/explanation): grounded strictly in collected investigation evidence, returns grounding counts, never claims verification; 403 when live inference disabled, 503 when unconfigured.
+  - Durable webhook retry worker (core/webhook_worker.py) claiming due deliveries with claim-once semantics; webhook route now delegates to shared process_webhook_delivery.
+  - GitHub API client: typed GitHubRateLimitError/GitHubTimeoutError/GitHubTransportError from Retry-After/X-RateLimit headers and httpx failures; configurable PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS; API maps rate-limit=429, timeout=504, transport=502.
+  - Repo rename/transfer reconciliation by immutable GitHub repo ID for sync, push webhooks, and repository webhooks (metadata previous_full_name/rename_count, deleted handling).
+  - Git materialization: secret-free askpass helper reading token only from subprocess env (no token on disk), credential-embedded clone URLs rejected, token redacted from errors/audit/responses.
+- Tests executed: python -m compileall -q app.py core tests; node --check static/app.js; python -m pytest -q (full).
+- Test results: 118 passed, 1 skipped, 5 warnings.
+- Known limitations: live GitHub App/OAuth/webhook validation still requires real credentials; https askpass validated by unit tests and local file:// materialization, not a live https clone.
+- Next step: M7 repair planning.
+

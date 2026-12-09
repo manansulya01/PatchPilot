@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -11,18 +13,133 @@ from .config import get_settings
 
 
 class GitHubAPIError(RuntimeError):
-    def __init__(self, status_code: int, message: str, payload: Any = None):
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        payload: Any = None,
+        *,
+        retry_after_seconds: float | None = None,
+        rate_limit_reset: float | None = None,
+        rate_limit_remaining: int | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.payload = payload
+        self.retry_after_seconds = retry_after_seconds
+        self.rate_limit_reset = rate_limit_reset
+        self.rate_limit_remaining = rate_limit_remaining
+
+
+class GitHubRateLimitError(GitHubAPIError):
+    """GitHub primary or secondary rate limit exceeded for this response."""
+
+
+class GitHubTimeoutError(GitHubAPIError):
+    """GitHub request timed out before a response was received."""
+
+
+class GitHubTransportError(GitHubAPIError):
+    """GitHub request failed at the transport layer (DNS, connection, TLS, ...)."""
+
+
+def _header_int(headers: Any, name: str) -> int | None:
+    value = headers.get(name) if headers is not None else None
+    if value is None:
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_retry_after(headers: Any) -> float | None:
+    raw = headers.get("retry-after") if headers is not None else None
+    if raw is None:
+        return None
+    raw = str(raw).strip()
+    try:
+        return float(int(raw))
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
+        if when is not None:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            delta = (when - datetime.now(timezone.utc)).total_seconds()
+            return max(0.0, delta)
+    except Exception:
+        return None
+    return None
+
+
+def _response_message(resp: httpx.Response) -> tuple[str, Any]:
+    data: Any = None
+    try:
+        data = resp.json()
+    except Exception:
+        data = None
+    if isinstance(data, dict) and data.get("message"):
+        return str(data["message"])[:500], data
+    return (resp.text or "")[:500], data
+
+
+def _error_from_response(resp: httpx.Response, fallback_message: str | None = None) -> GitHubAPIError:
+    message, data = _response_message(resp)
+    if not message:
+        message = fallback_message or f"GitHub request failed ({resp.status_code})."
+    remaining = _header_int(resp.headers, "x-ratelimit-remaining")
+    reset_raw = _header_int(resp.headers, "x-ratelimit-reset")
+    retry_after = _parse_retry_after(resp.headers)
+    lowered = message.lower()
+    is_rate_limit = resp.status_code in {403, 429} and (
+        remaining == 0
+        or retry_after is not None
+        or "rate limit" in lowered
+        or "secondary rate" in lowered
+        or "abuse detection" in lowered
+    )
+    kwargs: dict[str, Any] = {
+        "retry_after_seconds": retry_after,
+        "rate_limit_reset": float(reset_raw) if reset_raw is not None else None,
+        "rate_limit_remaining": remaining,
+    }
+    if is_rate_limit:
+        detail = "GitHub rate limit exceeded."
+        if retry_after is not None:
+            detail += f" Retry after {int(retry_after)} seconds."
+        elif reset_raw is not None:
+            detail += " Retry after the rate-limit reset time returned by GitHub."
+        return GitHubRateLimitError(resp.status_code, detail, payload=data, **kwargs)
+    return GitHubAPIError(resp.status_code, message, payload=data, **kwargs)
+
+
+def _raise_for_error_status(resp: httpx.Response, fallback_message: str | None = None) -> None:
+    if resp.status_code >= 400:
+        raise _error_from_response(resp, fallback_message)
+
+
+def _wrap_transport_error(exc: Exception) -> GitHubAPIError:
+    if isinstance(exc, httpx.TimeoutException):
+        return GitHubTimeoutError(504, "GitHub request timed out. Check network connectivity and retry shortly.")
+    return GitHubTransportError(502, f"GitHub request failed due to a network error ({type(exc).__name__}). Check network connectivity and retry shortly.")
+
+
+def _api_timeout() -> float:
+    try:
+        return float(get_settings().github_api_timeout_seconds)
+    except Exception:
+        return 20.0
 
 
 class GitHubClient:
-    def __init__(self, token: str | None = None, base_url: str | None = None, transport: httpx.BaseTransport | None = None):
+    def __init__(self, token: str | None = None, base_url: str | None = None, transport: httpx.BaseTransport | None = None, timeout: float | None = None):
         settings = get_settings()
         self.base_url = (base_url or settings.github_api_base).rstrip("/")
         self.token = token
         self.transport = transport
+        self.timeout = float(timeout) if timeout is not None else _api_timeout()
 
     def _headers(self) -> dict[str, str]:
         h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "PatchPilot"}
@@ -32,17 +149,12 @@ class GitHubClient:
 
     def _request(self, method: str, path: str, **kwargs) -> Any:
         url = path if path.startswith("http") else f"{self.base_url}{path}"
-        with httpx.Client(timeout=20.0, transport=self.transport, follow_redirects=True) as client:
-            resp = client.request(method, url, headers=self._headers(), **kwargs)
-        if resp.status_code >= 400:
-            msg = resp.text[:500]
-            try:
-                data = resp.json()
-                if isinstance(data, dict) and data.get("message"):
-                    msg = str(data["message"])
-            except Exception:
-                data = None
-            raise GitHubAPIError(resp.status_code, msg, payload=data)
+        try:
+            with httpx.Client(timeout=self.timeout, transport=self.transport, follow_redirects=True) as client:
+                resp = client.request(method, url, headers=self._headers(), **kwargs)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise _wrap_transport_error(exc) from None
+        _raise_for_error_status(resp)
         if resp.status_code == 204:
             return None
         return resp.json()
@@ -94,10 +206,12 @@ def exchange_github_oauth_code(code: str, transport: httpx.BaseTransport | None 
     }
     if settings.github_redirect_uri:
         data["redirect_uri"] = settings.github_redirect_uri
-    with httpx.Client(timeout=20.0, transport=transport) as client:
-        resp = client.post("https://github.com/login/oauth/access_token", data=data, headers={"Accept": "application/json"})
-    if resp.status_code >= 400:
-        raise GitHubAPIError(resp.status_code, "GitHub OAuth token exchange failed.")
+    try:
+        with httpx.Client(timeout=_api_timeout(), transport=transport) as client:
+            resp = client.post("https://github.com/login/oauth/access_token", data=data, headers={"Accept": "application/json"})
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise _wrap_transport_error(exc) from None
+    _raise_for_error_status(resp, "GitHub OAuth token exchange failed.")
     payload = resp.json()
     if "error" in payload:
         raise GitHubAPIError(400, str(payload.get("error_description") or payload.get("error")))
@@ -118,15 +232,17 @@ def get_installation_access_token(installation_id: str, transport: httpx.BaseTra
     settings = get_settings()
     app_jwt = generate_github_app_jwt()
     url = f"{settings.github_api_base.rstrip('/')}/app/installations/{installation_id}/access_tokens"
-    with httpx.Client(timeout=20.0, transport=transport) as client:
-        resp = client.post(url, headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {app_jwt}",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "PatchPilot",
-        })
-    if resp.status_code >= 400:
-        raise GitHubAPIError(resp.status_code, f"GitHub installation token exchange failed: {resp.text[:300]}")
+    try:
+        with httpx.Client(timeout=_api_timeout(), transport=transport) as client:
+            resp = client.post(url, headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {app_jwt}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "PatchPilot",
+            })
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise _wrap_transport_error(exc) from None
+    _raise_for_error_status(resp, "GitHub installation token exchange failed.")
     return resp.json()
 
 
@@ -136,24 +252,26 @@ def list_installation_repos(token: str, transport: httpx.BaseTransport | None = 
     base = settings.github_api_base.rstrip("/")
     repos: list[dict[str, Any]] = []
     page = 1
-    with httpx.Client(timeout=20.0, transport=transport, follow_redirects=True) as client:
-        while True:
-            resp = client.get(f"{base}/installation/repositories", params={"per_page": 100, "page": page}, headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {token}",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "PatchPilot",
-            })
-            if resp.status_code >= 400:
-                raise GitHubAPIError(resp.status_code, f"GitHub installation repos failed: {resp.text[:300]}")
-            data = resp.json()
-            batch = data.get("repositories", []) if isinstance(data, dict) else []
-            if not batch:
-                break
-            repos.extend(batch)
-            if len(batch) < 100:
-                break
-            page += 1
-            if page > 10:
-                break
+    try:
+        with httpx.Client(timeout=_api_timeout(), transport=transport, follow_redirects=True) as client:
+            while True:
+                resp = client.get(f"{base}/installation/repositories", params={"per_page": 100, "page": page}, headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {token}",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                    "User-Agent": "PatchPilot",
+                })
+                _raise_for_error_status(resp, "GitHub installation repos failed.")
+                data = resp.json()
+                batch = data.get("repositories", []) if isinstance(data, dict) else []
+                if not batch:
+                    break
+                repos.extend(batch)
+                if len(batch) < 100:
+                    break
+                page += 1
+                if page > 10:
+                    break
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise _wrap_transport_error(exc) from None
     return repos

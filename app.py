@@ -23,7 +23,7 @@ from core.db import init_db
 from core.scan_service import run_repository_scan
 from core.scan_worker import get_scan_worker, start_scan_worker, stop_scan_worker
 from core.webhook_worker import start_webhook_worker, stop_webhook_worker
-from core.github_api import GitHubAPIError, GitHubClient, build_github_oauth_url, exchange_github_oauth_code, generate_github_app_jwt, get_installation_access_token, list_installation_repos
+from core.github_api import GitHubAPIError, GitHubClient, GitHubRateLimitError, GitHubTimeoutError, GitHubTransportError, build_github_oauth_url, exchange_github_oauth_code, generate_github_app_jwt, get_installation_access_token, list_installation_repos
 from core.github_store import (
     claim_webhook_delivery,
     consume_oauth_state,
@@ -979,6 +979,29 @@ Do not claim tests were executed or passed. Do not claim a patch was verified. B
 # --- GitHub integration (Milestone 5) ---
 
 
+def _github_error_status(exc: Exception, default: int) -> int:
+    if isinstance(exc, GitHubRateLimitError):
+        return 429
+    if isinstance(exc, GitHubTimeoutError):
+        return 504
+    if isinstance(exc, GitHubTransportError):
+        return 502
+    return default
+
+
+def _github_error_detail(exc: Exception, context: str) -> str:
+    return f"{context}: {exc}"
+
+
+def _github_audit_detail(exc: GitHubAPIError) -> dict:
+    detail = {"status_code": exc.status_code, "error_type": type(exc).__name__}
+    if getattr(exc, "retry_after_seconds", None) is not None:
+        detail["retry_after_seconds"] = exc.retry_after_seconds
+    if getattr(exc, "rate_limit_remaining", None) is not None:
+        detail["rate_limit_remaining"] = exc.rate_limit_remaining
+    return detail
+
+
 class GitHubPATConnectRequest(BaseModel):
     token: str = Field(min_length=4, max_length=500)
     provider: str = Field(default="pat")
@@ -1001,8 +1024,8 @@ def github_connect_pat(req: GitHubPATConnectRequest, request: Request, user: dic
         client = GitHubClient(token=token)
         gh_user = client.get_authenticated_user()
     except GitHubAPIError as exc:
-        record_audit_event("github.connect.failed", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"status_code": exc.status_code})
-        raise HTTPException(400, f"GitHub token validation failed: {exc}") from None
+        record_audit_event("github.connect.failed", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail=_github_audit_detail(exc))
+        raise HTTPException(_github_error_status(exc, 400), _github_error_detail(exc, "GitHub token validation failed")) from None
     conn = create_or_update_connection(
         user_id=user["id"], provider="pat",
         github_user_id=str(gh_user.get("id")) if gh_user.get("id") is not None else None,
@@ -1049,15 +1072,15 @@ def github_oauth_callback(code: str | None = None, state: str | None = None, err
     try:
         token_payload = exchange_github_oauth_code(code)
     except GitHubAPIError as exc:
-        record_audit_event("github.oauth.failed", "github_connection", actor_user_id=user_id, detail={"status_code": exc.status_code})
-        raise HTTPException(400, f"GitHub OAuth exchange failed: {exc}") from None
+        record_audit_event("github.oauth.failed", "github_connection", actor_user_id=user_id, detail=_github_audit_detail(exc))
+        raise HTTPException(_github_error_status(exc, 400), _github_error_detail(exc, "GitHub OAuth exchange failed")) from None
     access_token = token_payload.get("access_token")
     if not access_token:
         raise HTTPException(400, "GitHub OAuth did not return an access token.")
     try:
         gh_user = GitHubClient(token=access_token).get_authenticated_user()
     except GitHubAPIError as exc:
-        raise HTTPException(400, f"GitHub user lookup failed: {exc}") from None
+        raise HTTPException(_github_error_status(exc, 400), _github_error_detail(exc, "GitHub user lookup failed")) from None
     conn = create_or_update_connection(
         user_id=user_id, provider="oauth",
         github_user_id=str(gh_user.get("id")) if gh_user.get("id") is not None else None,
@@ -1081,7 +1104,7 @@ def github_connect_app(req: GitHubAppConnectRequest, request: Request, user: dic
         token_payload = get_installation_access_token(req.installation_id.strip())
     except (GitHubAPIError, ValueError) as exc:
         record_audit_event("github.connect.failed", "github_connection", actor_user_id=user["id"], ip_address=_client_ip(request), detail={"provider": "github_app", "error": str(exc)[:300]})
-        raise HTTPException(400, f"GitHub App installation connection failed: {exc}") from None
+        raise HTTPException(_github_error_status(exc, 400), _github_error_detail(exc, "GitHub App installation connection failed")) from None
     access_token = token_payload.get("token")
     expires_at = token_payload.get("expires_at")
     exp_dt = None
@@ -1142,7 +1165,7 @@ def github_repos_sync(request: Request, provider: str = Query(default="pat"), us
                 create_or_update_connection(user_id=user["id"], provider="github_app", installation_id=str(conn["installation_id"]), access_token=access_token, token_expires_at=exp_dt, permissions=token_payload.get("permissions") or {}, status="active", metadata={"source": "github_app_installation_refresh"})
                 token = access_token
             except Exception as exc:
-                raise HTTPException(400, f"GitHub token unavailable or expired: {exc}") from None
+                raise HTTPException(_github_error_status(exc, 400), _github_error_detail(exc, "GitHub token unavailable or expired")) from None
         else:
             raise HTTPException(400, "GitHub token unavailable or expired.")
     try:
@@ -1152,8 +1175,8 @@ def github_repos_sync(request: Request, provider: str = Query(default="pat"), us
             client = GitHubClient(token=token)
             repos = client.list_repos()
     except GitHubAPIError as exc:
-        record_audit_event("github.sync.failed", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"status_code": exc.status_code})
-        raise HTTPException(502, f"GitHub repo sync failed: {exc}") from None
+        record_audit_event("github.sync.failed", "github_connection", conn["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail=_github_audit_detail(exc))
+        raise HTTPException(_github_error_status(exc, 502), _github_error_detail(exc, "GitHub repo sync failed")) from None
     synced = []
     seen_ids = set()
     for r in repos:
@@ -1201,8 +1224,11 @@ def github_repo_materialize(link_id: str, request: Request, user: dict = Depends
     try:
         result = materialize_repo(user_id=user["id"], link_id=link["id"], full_name=link["full_name"], clone_url=link["clone_url"], default_branch=link.get("default_branch"), token=token)
     except Exception as exc:
-        record_audit_event("github.materialize.failed", "github_repo_link", link_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"error": str(exc)[:300]})
-        raise HTTPException(400, f"Repository materialization failed: {str(exc)[:300]}") from None
+        err = str(exc)[:300]
+        if token:
+            err = err.replace(token, "***")
+        record_audit_event("github.materialize.failed", "github_repo_link", link_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"error": err})
+        raise HTTPException(400, f"Repository materialization failed: {err}") from None
     # create or reuse local repository record
     from core.store import list_repositories, create_repository
     existing = None

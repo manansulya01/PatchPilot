@@ -159,6 +159,47 @@ def _connection_dict(r: GitHubConnection) -> dict[str, Any]:
     }
 
 
+def _apply_repo_identity(rec: GitHubRepoLink, repo: dict[str, Any]) -> tuple[bool, str | None]:
+    """Update a repo link's identity fields from a GitHub repo payload.
+
+    GitHub repo IDs are immutable across renames/transfers, so matching by
+    github_repo_id keeps the link stable; full_name/owner changes are
+    recorded in metadata instead of creating a duplicate link.
+    Returns (changed, previous_full_name).
+    """
+    previous = rec.full_name or None
+    parsed_owner = ""
+    parsed_name = ""
+    raw_full = str(repo.get("full_name") or "")
+    if "/" in raw_full:
+        parsed_owner, parsed_name = raw_full.split("/", 1)
+    owner = (repo.get("owner") or {}).get("login") or repo.get("owner_login") or parsed_owner or rec.owner_login or ""
+    name = repo.get("name") or parsed_name or rec.name or ""
+    full_name = repo.get("full_name") or (f"{owner}/{name}".strip("/") if owner or name else "")
+    rec.owner_login = owner
+    rec.name = name
+    if full_name:
+        rec.full_name = full_name
+    for field in ("default_branch", "html_url", "clone_url"):
+        value = repo.get(field)
+        if value:
+            setattr(rec, field, value)
+    if "private" in repo:
+        rec.private = bool(repo.get("private"))
+    if "archived" in repo:
+        rec.archived = bool(repo.get("archived"))
+    if "disabled" in repo:
+        rec.disabled = bool(repo.get("disabled"))
+    changed = bool(previous and full_name and full_name != previous)
+    metadata = dict(rec.metadata_json or {})
+    if changed:
+        metadata["previous_full_name"] = previous
+        metadata["rename_count"] = int(metadata.get("rename_count") or 0) + 1
+        metadata["last_renamed_at"] = _now().isoformat()
+    rec.metadata_json = metadata
+    return changed, previous
+
+
 def upsert_repo_link(connection_id: str, user_id: str, repo: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
     now = _now()
     gh_id = str(repo.get("id") or repo.get("github_repo_id") or "")
@@ -170,15 +211,7 @@ def upsert_repo_link(connection_id: str, user_id: str, repo: dict[str, Any], db_
             rec = GitHubRepoLink(id=_new_id("ghr"), connection_id=connection_id, user_id=user_id, github_repo_id=gh_id, created_at=now)
             session.add(rec)
         rec.user_id = user_id
-        rec.owner_login = (repo.get("owner") or {}).get("login") or repo.get("owner_login") or ""
-        rec.name = repo.get("name") or rec.name or ""
-        rec.full_name = repo.get("full_name") or f"{rec.owner_login}/{rec.name}".strip("/")
-        rec.default_branch = repo.get("default_branch")
-        rec.private = bool(repo.get("private"))
-        rec.archived = bool(repo.get("archived"))
-        rec.disabled = bool(repo.get("disabled"))
-        rec.html_url = repo.get("html_url")
-        rec.clone_url = repo.get("clone_url")
+        _apply_repo_identity(rec, repo)
         rec.permissions_json = repo.get("permissions") or rec.permissions_json or {}
         rec.last_synced_at = now
         rec.sync_status = repo.get("sync_status") or "ok"
@@ -374,19 +407,68 @@ def process_webhook_delivery(
         if event == "push":
             repo = payload.get("repository") or {}
             full_name = repo.get("full_name")
+            gh_repo_id = str(repo.get("id") or "")
             after = payload.get("after")
+            # Match by immutable GitHub repo ID first so pushes still land
+            # after a rename/transfer before the next sync; fall back to
+            # full_name for payloads without a repository ID.
             with db_session(db_path) as session:
-                links = session.scalars(select(GitHubRepoLink).where(GitHubRepoLink.full_name == full_name, GitHubRepoLink.selected == True)).all()  # noqa: E712
-                for link in links:
-                    link.last_commit_sha = after
-                    link.metadata_json = {**(link.metadata_json or {}), "last_push_event": delivery_id}
-                    if link.local_repository_id:
-                        scan = create_scan(link.local_repository_id, requested_by_user_id=link.user_id, params={"trigger": "github_push", "commit": after})
-                        record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=link.user_id, detail={"repository_id": link.local_repository_id, "trigger": "github_push", "commit": after})
-                        try:
-                            get_scan_worker().wake()
-                        except Exception:
-                            pass
+                stmt = select(GitHubRepoLink).where(GitHubRepoLink.selected == True)  # noqa: E712
+                if gh_repo_id and full_name:
+                    stmt = stmt.where(or_(GitHubRepoLink.github_repo_id == gh_repo_id, GitHubRepoLink.full_name == full_name))
+                elif gh_repo_id:
+                    stmt = stmt.where(GitHubRepoLink.github_repo_id == gh_repo_id)
+                else:
+                    stmt = stmt.where(GitHubRepoLink.full_name == full_name)
+                target_links = [(link.id, link.user_id, link.local_repository_id) for link in session.scalars(stmt).all()]
+            for link_id, link_user_id, local_repository_id in target_links:
+                with db_session(db_path) as session:
+                    rec_link = session.get(GitHubRepoLink, link_id)
+                    if rec_link is not None:
+                        _apply_repo_identity(rec_link, repo)
+                        rec_link.last_commit_sha = after
+                        rec_link.metadata_json = {**(rec_link.metadata_json or {}), "last_push_event": delivery_id}
+                        rec_link.updated_at = _now()
+                if local_repository_id:
+                    scan = create_scan(local_repository_id, requested_by_user_id=link_user_id, params={"trigger": "github_push", "commit": after}, db_path=db_path)
+                    record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=link_user_id, detail={"repository_id": local_repository_id, "trigger": "github_push", "commit": after}, db_path=db_path)
+                    try:
+                        get_scan_worker().wake()
+                    except Exception:
+                        pass
+        elif event == "repository":
+            action = str(payload.get("action") or "")
+            repo = payload.get("repository") or {}
+            gh_repo_id = str(repo.get("id") or "")
+            if gh_repo_id:
+                with db_session(db_path) as session:
+                    link_ids = [link.id for link in session.scalars(select(GitHubRepoLink).where(GitHubRepoLink.github_repo_id == gh_repo_id)).all()]
+                for link_id in link_ids:
+                    link_user_id: str | None = None
+                    previous_full_name: str | None = None
+                    new_full_name = str(repo.get("full_name") or "")
+                    with db_session(db_path) as session:
+                        rec_link = session.get(GitHubRepoLink, link_id)
+                        if rec_link is None:
+                            continue
+                        link_user_id = rec_link.user_id
+                        _changed, previous_full_name = _apply_repo_identity(rec_link, repo)
+                        new_full_name = rec_link.full_name or new_full_name
+                        if action == "deleted":
+                            rec_link.sync_status = "deleted"
+                            rec_link.sync_error = "Repository deleted on GitHub."
+                            rec_link.selected = False
+                            rec_link.metadata_json = {**(rec_link.metadata_json or {}), "deleted_at": _now().isoformat()}
+                        elif action in {"renamed", "transferred", "edited", "archived", "unarchived", "publicized", "privatized"}:
+                            if rec_link.sync_status in {"deleted", "inaccessible"}:
+                                rec_link.sync_status = "ok"
+                                rec_link.sync_error = None
+                        rec_link.updated_at = _now()
+                    if action == "deleted":
+                        record_audit_event("github.repo.deleted", "github_repo_link", link_id, actor_user_id=link_user_id, detail={"github_repo_id": gh_repo_id, "full_name": new_full_name}, db_path=db_path)
+                    elif previous_full_name and new_full_name and previous_full_name != new_full_name:
+                        audit_action = "github.repo.transferred" if action == "transferred" else "github.repo.renamed"
+                        record_audit_event(audit_action, "github_repo_link", link_id, actor_user_id=link_user_id, detail={"github_repo_id": gh_repo_id, "previous_full_name": previous_full_name, "full_name": new_full_name}, db_path=db_path)
         mark_webhook_delivery(delivery_db_id, "processed", db_path=db_path)
         return {"status": "processed", "delivery_id": delivery_id}
     except Exception as exc:

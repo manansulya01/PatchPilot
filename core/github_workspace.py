@@ -4,10 +4,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from .config import get_settings
+from .config import get_settings  # noqa: F401  (kept for parity with callers/tests that patch settings)
 
 
 def _safe_name(value: str) -> str:
@@ -21,12 +23,40 @@ def workspace_root() -> Path:
     return root
 
 
-def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: str, default_branch: str | None = None, token: str | None = None) -> dict[str, Any]:
+# The askpass helper deliberately contains NO secret material. The token is
+# passed only through the clone subprocess environment
+# (PATCHPILOT_GIT_TOKEN) and read by this script at prompt time, so a leaked
+# or leftover helper file cannot disclose credentials.
+ASKPASS_SCRIPT = '''import os
+import sys
+
+prompt = sys.argv[1] if len(sys.argv) > 1 else ""
+if "sername" in prompt:
+    print("x-access-token")
+else:
+    print(os.environ.get("PATCHPILOT_GIT_TOKEN", ""))
+'''
+
+
+def askpass_command(script_path: Path) -> str:
+    return f'"{sys.executable}" "{script_path}"'
+
+
+def _validate_clone_url(clone_url: str) -> None:
     if not clone_url:
         raise ValueError("clone_url is required")
-    # only allow https or file urls for safety
+    # Only allow https or file urls for safety
     if not (clone_url.startswith("https://") or clone_url.startswith("file://")):
         raise ValueError("Only https:// or file:// clone URLs are allowed")
+    parsed = urlparse(clone_url)
+    if parsed.username or parsed.password:
+        # Credentials embedded in the URL would be persisted in .git/config
+        # inside the cloned workspace. Refuse them; use a token instead.
+        raise ValueError("Clone URLs with embedded credentials are not allowed")
+
+
+def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: str, default_branch: str | None = None, token: str | None = None) -> dict[str, Any]:
+    _validate_clone_url(clone_url)
     root = workspace_root()
     target = (root / _safe_name(user_id) / _safe_name(link_id)).resolve()
     if root not in target.parents:
@@ -38,20 +68,25 @@ def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: s
 
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env.pop("PATCHPILOT_GIT_TOKEN", None)
     askpass = None
     try:
         cmd = ["git", "-c", "protocol.file.allow=always", "clone", "--depth", "1"]
         if default_branch:
             cmd += ["--branch", default_branch]
-        clone_target = clone_url
         if token and clone_url.startswith("https://"):
-            # Use askpass to avoid embedding token in URL
-            askpass = target.parent / f".askpass-{_safe_name(link_id)}.cmd"
-            askpass.write_text(f"@echo {token}\n", encoding="utf-8")
-            env["GIT_ASKPASS"] = str(askpass)
+            askpass = target.parent / f".askpass-{_safe_name(link_id)}.py"
+            askpass.write_text(ASKPASS_SCRIPT, encoding="utf-8")
+            env["GIT_ASKPASS"] = askpass_command(askpass)
             env["GIT_USERNAME"] = "x-access-token"
-        cmd += [clone_target, str(tmp)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+            env["PATCHPILOT_GIT_TOKEN"] = token
+        cmd += [clone_url, str(tmp)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("git clone timed out after 120 seconds") from None
+        except FileNotFoundError:
+            raise RuntimeError("git executable not found on PATH") from None
         if proc.returncode != 0:
             stderr = (proc.stderr or proc.stdout or "").strip()
             # redact token if somehow present

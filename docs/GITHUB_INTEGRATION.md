@@ -11,6 +11,7 @@
 - `PATCHPILOT_GITHUB_CLIENT_ID`, `PATCHPILOT_GITHUB_CLIENT_SECRET`, `PATCHPILOT_GITHUB_REDIRECT_URI`
 - `PATCHPILOT_GITHUB_WEBHOOK_SECRET`
 - `PATCHPILOT_GITHUB_API_BASE` (default https://api.github.com)
+- `PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS` (default 20, range 1-120)
 - `PATCHPILOT_TOKEN_ENCRYPTION_KEY` (Fernet or secret material; required for stable prod encryption)
 
 ## Webhooks
@@ -19,10 +20,15 @@
 - Deduplicates by `X-GitHub-Delivery`.
 - Stores deliveries durably. Invalid signatures are rejected and audited.
 - Push events can trigger scans for selected repo links that have a materialized local repository.
+- Push events match repo links by immutable GitHub repository ID (falling back to `full_name`), so pushes still land after a rename/transfer before the next sync. `repository` events reconcile renames/transfers and mark deletions (deselected, never hard-deleted).
+
+## Rate limits, timeouts, and transport errors
+- GitHub primary/secondary rate limits are detected from `Retry-After` / `X-RateLimit-*` headers and surfaced as typed `GitHubRateLimitError`; API clients map them to HTTP 429 with the retry interval.
+- Request timeouts (configurable via `PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS`) map to 504 and other transport failures to 502, with generic messages that never include tokens or request headers. Audit events record error type and rate-limit metadata.
 
 ## Repo sync/materialization
-- Sync pulls accessible repos from GitHub API and stores/updates repo links. Repos missing from latest sync are marked inaccessible (not deleted).
-- Materialization clones into managed workspace `data/github_workspaces/...` and creates/links a local PatchPilot repository record for scanning. No token in URL; git askpass used for https.
+- Sync pulls accessible repos from GitHub API and stores/updates repo links keyed by immutable GitHub repo ID; renames/transfers update the same link and record `previous_full_name`/`rename_count`. Repos missing from latest sync are marked inaccessible (not deleted).
+- Materialization clones into managed workspace `data/github_workspaces/...` and creates/links a local PatchPilot repository record for scanning. No token in URL and clone URLs with embedded credentials are rejected. For https clones the token is passed only via the clone subprocess environment to a secret-free askpass helper (never written to disk) and is redacted from clone error output, audit events, and API responses.
 
 ## Live validation required
 Live GitHub App/OAuth/webhook end-to-end validation requires real GitHub credentials, app installation, callback URL, and webhook delivery configuration. Automated tests use mocked GitHub API and local git fixtures.
