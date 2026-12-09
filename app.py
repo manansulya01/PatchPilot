@@ -46,6 +46,7 @@ from core.github_store import (
 )
 from core.github_workspace import materialize_repo
 from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
+from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -974,6 +975,45 @@ Do not claim tests were executed or passed. Do not claim a patch was verified. B
         }
     except Exception as exc:
         raise HTTPException(502, f"Model explanation request failed ({type(exc).__name__}). Check the API endpoint, model ID, and provider access.") from None
+
+
+# --- Repair plans (Milestone 7) ---
+
+
+class RepairPlanCreateRequest(BaseModel):
+    investigation_id: str | None = None
+
+
+@app.post("/api/repositories/{repo_id}/findings/{finding_key:path}/repair-plans", status_code=201, tags=["repair-plans"])
+def repair_plan_create(repo_id: str, finding_key: str, req: RepairPlanCreateRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        plan = create_repair_plan(repo_id, finding_key, investigation_id=(req.investigation_id if req else None), user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    record_audit_event("repair_plan.created", "repair_plan", plan["id"], actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "finding_key": finding_key, "strategy": plan["strategy"], "actionable": plan["actionable"]})
+    return plan
+
+
+@app.get("/api/repositories/{repo_id}/repair-plans", tags=["repair-plans"])
+def repair_plans_list(repo_id: str, finding_key: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_repair_plans(repo_id, finding_key=finding_key, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/repair-plans/{plan_id}", tags=["repair-plans"])
+def repair_plan_get(repo_id: str, plan_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    plan = get_repair_plan(repo_id, plan_id)
+    if not plan:
+        raise HTTPException(404, "Repair plan not found.")
+    return plan
 
 
 # --- GitHub integration (Milestone 5) ---

@@ -216,3 +216,18 @@
 - Known limitations: live GitHub App/OAuth/webhook validation still requires real credentials; https askpass validated by unit tests and local file:// materialization, not a live https clone.
 - Next step: M7 repair planning.
 
+
+## 2026-12-09 - Milestone 7 repair planning foundation
+
+- Date: 2026-12-09
+- Milestone: Milestone 7 (repair planning)
+- Implemented features:
+  - epair_plans table/migration  006_repair_plans (status DRAFT, verification NOT_RUN).
+  - Deterministic repair plan service (core/repair_plans.py): strategy from recorded evidence only (dependency_update actionable when installed+target versions established; config_review/manual_review with blockers otherwise), planned steps/checks/risks/rollback, evidence refs to finding+investigation.
+  - API: POST findings/{key}/repair-plans (optional investigation_id), GET list/get plans (owner-scoped), audit epair_plan.created.
+  - Frontend repair-plan section in finding detail (create/list/view). Fixed investigation/repair-plan empty-state and loading-indicator visibility.
+- Tests executed: python -m compileall -q app.py core tests; node --check static/app.js; python -m pytest -q (full, twice).
+- Test results: 123 passed, 1 skipped, 5 warnings.
+- Known limitations: planning only - no candidate patch generation (M8), no execution (M9), no PR automation (M10).
+- Next step: M8 candidate patch generation/validation/rollback.
+

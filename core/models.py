@@ -240,3 +240,33 @@ class Investigation(Base):
     confidence: Mapped[str] = mapped_column(String(16), default="MEDIUM")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class RepairPlan(Base):
+    __tablename__ = "repair_plans"
+    __table_args__ = (Index("idx_repair_plans_repo_finding", "repository_id", "finding_key"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    investigation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    scan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="DRAFT")
+    schema_version: Mapped[str] = mapped_column(String(16), default="1.0")
+    strategy: Mapped[str] = mapped_column(String(32), default="manual_review")
+    actionable: Mapped[bool] = mapped_column(Boolean, default=False)
+    title: Mapped[str] = mapped_column(Text, default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    steps_json: Mapped[list] = mapped_column(JSON, default=list)
+    checks_json: Mapped[list] = mapped_column(JSON, default=list)
+    risks_json: Mapped[list] = mapped_column(JSON, default=list)
+    blockers_json: Mapped[list] = mapped_column(JSON, default=list)
+    unknowns_json: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_refs_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    rollback_plan: Mapped[str] = mapped_column(Text, default="")
+    verification_status: Mapped[str] = mapped_column(String(32), default="NOT_RUN")
+    confidence: Mapped[str] = mapped_column(String(16), default="MEDIUM")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

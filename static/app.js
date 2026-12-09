@@ -295,7 +295,10 @@ async function openFinding(findingKey) {
     $("finding-detail-evidence").textContent = JSON.stringify(f.evidence || [], null, 2);
     $("finding-detail-action").textContent = f.recommended_action || "No recommended action recorded.";
     await loadFindingInvestigations(findingKey);
+    await loadFindingRepairPlans(findingKey);
     $("investigate-btn").disabled = false;
+    $("repair-plan-btn").disabled = false;
+    $("repair-plan-message").textContent = "A deterministic plan derived from recorded evidence. Planning applies no changes and runs no verification.";
     $("investigation-compare-btn").disabled = true;
     $("investigation-message").textContent = "Run a deterministic investigation for this finding. AI explanations are grounded in the collected evidence and never claim verification.";
     $("investigation-explanation").textContent = "";
@@ -357,8 +360,9 @@ async function loadInvestigations(repoId) {
   try {
     const data = await api(`/api/repositories/${encodeURIComponent(repoId)}/investigations?limit=200`);
     const items = data.items || [];
-    if (!items.length) { if (empty) empty.classList.add("hidden"); return; }
+    if (!items.length) { if (loading) loading.classList.add("hidden"); if (empty) empty.classList.remove("hidden"); return; }
     if (empty) empty.classList.add("hidden");
+    if (loading) loading.classList.add("hidden");
     listBody.innerHTML = items.map(inv => `<tr class="clickable-row" data-finding-key="${escapeHtml(inv.finding_key || "")}">
       <td class="mono-cell">${escapeHtml(inv.finding_key || "—")}</td>
       <td>${escapeHtml(inv.summary || "")}</td>
@@ -385,8 +389,9 @@ async function loadFindingInvestigations(findingKey) {
   try {
     const data = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/investigations?finding_key=${encodeURIComponent(findingKey)}&limit=50`);
     const items = data.items || [];
-    if (!items.length) { if (empty) empty.classList.add("hidden"); return; }
+    if (!items.length) { if (loading) loading.classList.add("hidden"); if (empty) empty.classList.remove("hidden"); return; }
     if (empty) empty.classList.add("hidden");
+    if (loading) loading.classList.add("hidden");
     body.innerHTML = items.map(inv => `<tr>
       <td>${escapeHtml(fmtDate(inv.created_at))}</td>
       <td class="mono-cell">${escapeHtml(inv.finding_key || "")}</td>
@@ -432,6 +437,56 @@ async function compareInvestigation(findingKey) {
     const diff = data.diff || {};
     resultBox.innerHTML = `<p>${escapeHtml(data.summary)}</p><p>Changed: ${data.changed ? "yes" : "no"} · Facts ${diff.facts_before ?? 0} → ${diff.facts_after ?? 0} · Evidence ${diff.evidence_before ?? 0} → ${diff.evidence_after ?? 0} · Hypotheses ${diff.hypotheses_before ?? 0} → ${diff.hypotheses_after ?? 0}</p>`;
   } catch (e) { resultBox.textContent = e.message; }
+}
+
+async function loadFindingRepairPlans(findingKey) {
+  const body = $("repair-plans-body");
+  const loading = $("repair-plans-loading");
+  const error = $("repair-plans-error");
+  const empty = $("repair-plans-empty");
+  if (!body) return;
+  body.innerHTML = "";
+  $("repair-plan-detail").textContent = "";
+  if (loading) loading.classList.remove("hidden");
+  if (error) error.classList.add("hidden");
+  if (empty) empty.classList.add("hidden");
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/repair-plans?finding_key=${encodeURIComponent(findingKey)}&limit=50`);
+    const items = data.items || [];
+    if (!items.length) { if (loading) loading.classList.add("hidden"); if (empty) empty.classList.remove("hidden"); return; }
+    if (empty) empty.classList.add("hidden");
+    if (loading) loading.classList.add("hidden");
+    body.innerHTML = items.map(plan => `<tr>
+      <td>${escapeHtml(fmtDate(plan.created_at))}</td>
+      <td><span class="badge">${escapeHtml(plan.strategy || "—")}</span></td>
+      <td>${escapeHtml(plan.status || "—")}</td>
+      <td>${plan.actionable ? "yes" : "no"}</td>
+      <td><button class="text-button" data-repair-plan-view="${escapeHtml(plan.id)}">View</button></td>
+    </tr>`).join("");
+    body.querySelectorAll("[data-repair-plan-view]").forEach(btn => btn.addEventListener("click", () => showRepairPlan(btn.dataset.repairPlanView)));
+  } catch (e) {
+    if (loading) loading.classList.add("hidden");
+    if (error) { error.textContent = e.message; error.classList.remove("hidden"); }
+  }
+}
+
+async function showRepairPlan(planId) {
+  try {
+    const plan = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/repair-plans/${encodeURIComponent(planId)}`);
+    $("repair-plan-detail").textContent = JSON.stringify(plan, null, 2);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function createRepairPlan(findingKey) {
+  if (!currentRepoId) return;
+  const msg = $("repair-plan-message");
+  msg.textContent = "Creating repair plan…"; msg.classList.remove("error");
+  try {
+    const plan = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/findings/${encodeURIComponent(findingKey)}/repair-plans`, {method:"POST", body: JSON.stringify({})});
+    msg.textContent = `Repair plan ${plan.id} created (${plan.strategy}${plan.actionable ? ", actionable" : ", needs review"}). Planning applies no changes; verification is NOT RUN.`;
+    await loadFindingRepairPlans(findingKey);
+    $("repair-plan-detail").textContent = JSON.stringify(plan, null, 2);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
 }
 
 /* Existing debug workspace logic */
@@ -646,6 +701,7 @@ $("refresh-findings").addEventListener("click", loadFindings);
 $("close-finding-detail").addEventListener("click", () => $("finding-detail-panel").classList.add("hidden"));
 $("investigate-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) runInvestigation(currentFindingKey); });
 $("investigation-compare-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) compareInvestigation(currentFindingKey); });
+$("repair-plan-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) createRepairPlan(currentFindingKey); });
 document.querySelectorAll(".subtab").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll(".subtab").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".subtab-panel").forEach(p => p.classList.add("hidden"));
