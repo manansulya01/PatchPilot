@@ -186,6 +186,11 @@
               <div id="repair-plans-empty" class="empty-inline hidden">No repair plans recorded for this finding yet.</div>
               <div class="table-wrap"><table class="data-table"><thead><tr><th>Created</th><th>Strategy</th><th>Status</th><th>Actionable</th><th></th></tr></thead><tbody id="repair-plans-body"></tbody></table></div>
               <pre class="output-code"><code id="repair-plan-detail"></code></pre>
+              <h3>Isolated verification</h3>
+              <p class="muted-text">Allowlisted checks run against a disposable copy (candidate patch applied only there). A pass means only that the recorded check passed in that recorded environment.</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="verify-baseline-btn" disabled>Run pytest (baseline)</button><button class="primary-button" id="verify-patched-btn" disabled>Run pytest (patched)</button></div>
+              <p id="verification-message" class="settings-message">Generate a candidate patch first, then run verification.</p>
+              <pre class="output-code"><code id="verification-detail"></code></pre>
             </div>
           </div>
         </section>

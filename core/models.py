@@ -296,3 +296,35 @@ class CandidatePatch(Base):
     discard_reason: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class VerificationRun(Base):
+    __tablename__ = "verification_runs"
+    __table_args__ = (Index("idx_verification_runs_repo_patch", "repository_id", "candidate_patch_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    candidate_patch_id: Mapped[str] = mapped_column(ForeignKey("candidate_patches.id", ondelete="CASCADE"), index=True)
+    repair_plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    check_name: Mapped[str] = mapped_column(String(64), default="pytest")
+    mode: Mapped[str] = mapped_column(String(16), default="patched")  # patched|baseline
+    status: Mapped[str] = mapped_column(String(32), default="QUEUED", index=True)  # QUEUED|RUNNING|PASSED|FAILED|TIMED_OUT|BLOCKED|ERROR
+    runner_kind: Mapped[str] = mapped_column(String(64), default="not_run")
+    isolation_level: Mapped[str] = mapped_column(String(64), default="none")
+    patch_sha256: Mapped[str] = mapped_column(String(64), default="")
+    command_json: Mapped[list] = mapped_column(JSON, default=list)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    timed_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    stdout_text: Mapped[str] = mapped_column(Text, default="")
+    stderr_text: Mapped[str] = mapped_column(Text, default="")
+    stdout_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    stderr_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_detail: Mapped[str] = mapped_column(Text, default="")
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    environment_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    triggered_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

@@ -97,9 +97,9 @@ Evidence requirements:
 - A green result means only that the recorded checks passed in the recorded environment; it does not prove the patch is bug-free or secure.
 
 Acceptance criteria:
-- A deliberately failing regression test fails before the repair and passes after the repair in the same controlled test setup.
-- Logs and metadata are downloadable and linked to the exact patch hash.
-- Sandbox escape and secret-isolation review is completed before enabling untrusted public repositories.
+- A deliberately failing regression test fails before the repair and passes after the repair in the same controlled test setup. _(Foundation implemented: baseline/patched verification modes in a disposable copy; see `docs/VERIFICATION.md`.)_
+- Logs and metadata are downloadable and linked to the exact patch hash. _(Implemented via verification run records keyed by patch SHA-256.)_
+- Sandbox escape and secret-isolation review is completed before enabling untrusted public repositories. _(Pending: Docker backend is network-less and resource-limited, local-copy backend is dev/trusted-only; dedicated non-root container user still required.)_
 
 ## Phase 5 — Continuous maintenance
 

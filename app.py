@@ -48,6 +48,7 @@ from core.github_workspace import materialize_repo
 from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
 from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
+from core.verification import create_and_run_verification, get_verification, list_verifications
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -1068,6 +1069,53 @@ def candidate_patch_rollback(repo_id: str, patch_id: str, req: CandidatePatchRol
         raise HTTPException(404, "Candidate patch not found.")
     record_audit_event("candidate_patch.rolled_back", "candidate_patch", patch_id, actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "reason": result.get("discard_reason") or ""})
     return result
+
+
+# --- Verification (Milestone 9) ---
+
+
+class VerificationCreateRequest(BaseModel):
+    check_name: str = Field(default="pytest", max_length=64)
+    mode: str = Field(default="patched", max_length=32)
+
+
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/verifications", status_code=201, tags=["verification"])
+def verification_create(repo_id: str, patch_id: str, req: VerificationCreateRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    check_name = req.check_name if req else "pytest"
+    mode = req.mode if req else "patched"
+    try:
+        run = create_and_run_verification(repo_id, patch_id, check_name=check_name, mode=mode, user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    record_audit_event("verification.completed", "verification_run", run["id"], actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "candidate_patch_id": patch_id, "check_name": check_name, "mode": mode, "status": run["status"], "runner_kind": run["runner_kind"]})
+    return run
+
+
+@app.get("/api/repositories/{repo_id}/candidate-patches/{patch_id}/verifications", tags=["verification"])
+def verifications_list_for_patch(repo_id: str, patch_id: str, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    patch = get_candidate_patch(repo_id, patch_id)
+    if not patch:
+        raise HTTPException(404, "Candidate patch not found.")
+    return list_verifications(repo_id, candidate_patch_id=patch_id, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/verifications/{run_id}", tags=["verification"])
+def verification_get(repo_id: str, run_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    run = get_verification(repo_id, run_id)
+    if not run:
+        raise HTTPException(404, "Verification run not found.")
+    return run
 
 
 # --- GitHub integration (Milestone 5) ---

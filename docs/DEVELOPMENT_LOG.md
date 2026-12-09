@@ -245,3 +245,18 @@
 - Test results: 129 passed, 1 skipped, 5 warnings.
 - Known limitations: dependency manifest bumps only; no test execution (M9), no PR automation (M10), lockfile regeneration not performed.
 - Next step: M9 isolated verification runner.
+
+## 2026-12-09 - Milestone 9 isolated verification foundation
+
+- Date: 2026-12-09
+- Milestone: Milestone 9 (isolated verification runner)
+- Implemented features:
+  - `verification_runs` table/migration `0008_verification_runs` with typed statuses (QUEUED/RUNNING/PASSED/FAILED/TIMED_OUT/BLOCKED/ERROR), bounded stdout/stderr, exit code, duration, environment snapshot, patch SHA-256.
+  - Allowlisted checks only (`pytest`, `python_compile`); arbitrary API-supplied commands rejected (400).
+  - Disposable-copy execution: repo copied to temp dir (symlinks/oversize refused), patch applied only in copy for patched mode, baseline mode for before/after comparison, scrubbed environment, wall-clock timeout.
+  - Backends: docker (ephemeral, network-none, CPU/memory/PID limits, cap-drop ALL, no-new-privileges, read-only rootfs) preferred; local-copy subprocess only with PATCHPILOT_ALLOW_LOCAL_VERIFICATION=true (explicitly not container isolation); otherwise BLOCKED with reason.
+  - API + UI: create/list/get verification runs, audit verification.completed; docs/VERIFICATION.md and ROADMAP Phase 4 status.
+- Tests executed: compileall; node --check; pytest suites (verification standalone 7 passed incl. baseline FAILED -> patched PASSED, timeout, blocked, discarded-patch, env scrubbing, docker argv shape; remaining files in three batches).
+- Test results: 136 passed, 1 skipped, 5 warnings (all test files accounted for across batches).
+- Known limitations: synchronous runs; docker image must ship pytest; no dependency installation in verification env; dedicated non-root container user + sandbox escape review pending before untrusted repos.
+- Next step: M10 PR automation (human approval gate -> GitHub PR creation via API).

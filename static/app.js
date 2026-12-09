@@ -9,6 +9,7 @@ let toastTimer = null;
 let currentRepoId = null;
 let currentRepo = null;
 let currentFindingKey = null;
+let currentPatchId = null;
 let authToken = localStorage.getItem("patchpilot_token") || "";
 let authUser = null;
 
@@ -298,6 +299,11 @@ async function openFinding(findingKey) {
     await loadFindingRepairPlans(findingKey);
     $("investigate-btn").disabled = false;
     $("repair-plan-btn").disabled = false;
+    currentPatchId = null;
+    $("verify-patched-btn").disabled = true;
+    $("verify-baseline-btn").disabled = true;
+    $("verification-message").textContent = "Generate a candidate patch first, then run verification.";
+    $("verification-detail").textContent = "";
     $("repair-plan-message").textContent = "A deterministic plan derived from recorded evidence. Planning applies no changes and runs no verification.";
     $("investigation-compare-btn").disabled = true;
     $("investigation-message").textContent = "Run a deterministic investigation for this finding. AI explanations are grounded in the collected evidence and never claim verification.";
@@ -483,8 +489,22 @@ async function generateCandidatePatch(planId) {
   msg.textContent = "Generating candidate patch (read-only; source tree is not modified)…"; msg.classList.remove("error");
   try {
     const patch = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/repair-plans/${encodeURIComponent(planId)}/candidate-patches`, {method:"POST"});
+    currentPatchId = patch.id;
+    $("verify-patched-btn").disabled = false;
+    $("verify-baseline-btn").disabled = false;
     msg.textContent = `Candidate patch ${patch.id} generated (${patch.status}, sha256 ${patch.patch_sha256}). Verification is NOT RUN.`;
     $("repair-plan-detail").textContent = JSON.stringify(patch, null, 2);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function runVerification(mode) {
+  if (!currentRepoId || !currentPatchId) return;
+  const msg = $("verification-message");
+  msg.textContent = `Running allowlisted pytest verification (${mode}) in a disposable copy…`; msg.classList.remove("error");
+  try {
+    const run = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/candidate-patches/${encodeURIComponent(currentPatchId)}/verifications`, {method:"POST", body: JSON.stringify({check_name:"pytest", mode})});
+    msg.textContent = `Verification ${run.id}: ${run.status} (runner ${run.runner_kind}, exit ${run.exit_code ?? "n/a"}).`;
+    $("verification-detail").textContent = JSON.stringify(run, null, 2);
   } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
 }
 
@@ -713,6 +733,8 @@ $("close-finding-detail").addEventListener("click", () => $("finding-detail-pane
 $("investigate-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) runInvestigation(currentFindingKey); });
 $("investigation-compare-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) compareInvestigation(currentFindingKey); });
 $("repair-plan-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) createRepairPlan(currentFindingKey); });
+$("verify-patched-btn").addEventListener("click", () => runVerification("patched"));
+$("verify-baseline-btn").addEventListener("click", () => runVerification("baseline"));
 document.querySelectorAll(".subtab").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll(".subtab").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".subtab-panel").forEach(p => p.classList.add("hidden"));
