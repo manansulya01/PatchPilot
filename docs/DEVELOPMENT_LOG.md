@@ -344,3 +344,16 @@
 - Test results: image 365MB builds and serves; smoke container removed after checks.
 - Known limitations: Docker verification backend inside the app container would require host Docker socket access (deliberately not wired); local-copy backend is trusted-dev only.
 - Next step: M16 final validation (full suite in batches, PG migration check, docker verification smoke if image available) + release delivery report.
+
+## 2026-12-09 - Milestone 16 final validation and release report (0.4.0)
+
+- Date: 2026-12-09
+- Milestone: Milestone 16 (final validation + release delivery)
+- Implemented features:
+  - Version alignment: sidebar now v0.4.0 (FastAPI app version was already 0.4.0).
+  - `CHANGELOG.md` for 0.4.0 and `docs/RELEASE_REPORT.md` (milestone/CI table, validation matrix, honest live-validation gaps).
+  - ROADMAP status updates (Phase 1 credential/test boxes completed by M5 evidence; Phase 3 implemented via M7-M10).
+- Tests executed: full local suite in 6 batches across all 23 test files; PostgreSQL migration test against docker postgres:16-alpine; Docker verification backend end-to-end smoke (baseline FAILED -> patched PASSED, source unchanged); compileall; node --check.
+- Test results: 159 passed, 1 skipped (PG-only test counted separately: 1 passed on real PostgreSQL); docker smoke all green.
+- Known limitations: live GitHub/AI validation not performed (no credentials); see docs/RELEASE_REPORT.md.
+- Next step: human review/merge decision on PR #5 by maintainer (agent does not merge `main`).

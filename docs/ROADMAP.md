@@ -33,8 +33,8 @@ Goal: connect a GitHub repository and produce a trustworthy inventory without ex
 - [x] Improve Python and Node.js manifest/lockfile parsing, workspace/monorepo detection, unsupported/incomplete reporting, and evidence-based dependency scope classification (DIRECT/TRANSITIVE/UNKNOWN only when supported).
 - [ ] Parse supported ecosystems more deeply (broader workspace member expansion, additional lockfile fidelity, and ecosystem-specific edge cases).
 - [x] Produce a local repository inventory and maintenance findings (CLI + API + persisted scans).
-- [ ] Store installation credentials securely; never expose tokens to the browser or logs.
-- [ ] Add tests using fixtures and mocked GitHub responses.
+- [x] Store installation credentials securely; never expose tokens to the browser or logs. (Encrypted at rest; askpass reads token from subprocess env only.)
+- [x] Add tests using fixtures and mocked GitHub responses.
 
 Acceptance criteria:
 - A user can connect one repository and see detected language, package manifests, dependency counts, test commands discovered from configuration, and scan timestamp.
@@ -63,6 +63,10 @@ Acceptance criteria:
 - No patch is generated when package identity or target version is ambiguous.
 
 ## Phase 3 — Repair proposal and pull request
+
+Status: implemented through Milestones 7–10 (deterministic repair plans,
+candidate patches with hashing/validation, approval-gated PR creation via
+the GitHub Git Data API; dry-run planning supported, never auto-merged).
 
 Goal: create a minimal, reviewable branch and PR.
 
