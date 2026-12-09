@@ -379,7 +379,20 @@ def _finish_run(run_id: str, outcome: dict[str, Any], db_path: str | Path | None
         env["final_status"] = run.status
         run.environment_json = env
         session.flush()
-        return _run_dict(run)
+        data = _run_dict(run)
+    try:
+        from .store import record_notification_event
+        severity = "INFO" if data["status"] == "PASSED" else "HIGH" if data["status"] in {"FAILED", "TIMED_OUT", "ERROR"} else "MEDIUM"
+        record_notification_event(
+            data["repository_id"], "verification.completed", severity=severity,
+            title=f"Verification {data['status'].lower()} ({data['check_name']})",
+            body=f"Verification run {data['id']} finished as {data['status']} for patch {data['candidate_patch_id']}.",
+            payload={"verification_run_id": data["id"], "status": data["status"], "check_name": data["check_name"], "patch_sha256": data["patch_sha256"]},
+            user_id=data.get("triggered_by_user_id"), db_path=db_path,
+        )
+    except Exception:
+        pass
+    return data
 
 
 def list_verifications(

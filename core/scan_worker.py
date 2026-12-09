@@ -61,6 +61,11 @@ class ScanWorker:
                     schedule_due_scans(db_path=self.db_path)
                 except Exception:
                     log.exception("scheduled scan sweep failed")
+                try:
+                    from .notifications import dispatch_pending_notifications
+                    dispatch_pending_notifications(limit=5, db_path=self.db_path)
+                except Exception:
+                    log.exception("pending notification dispatch failed")
                 worked = self.run_once()
             except Exception:
                 log.exception("scan worker loop error")

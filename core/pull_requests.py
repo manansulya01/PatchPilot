@@ -13,7 +13,7 @@ from .db import db_session
 from .github_api import GitHubAPIError, GitHubClient
 from .github_store import find_link_for_local_repository, get_connection_token_by_id
 from .models import Approval, CandidatePatch, Finding, PullRequest, RepairPlan, Repository, VerificationRun
-from .store import _new_id, _now, _dt, record_audit_event
+from .store import _new_id, _now, _dt, record_audit_event, record_notification_event
 
 
 class PullRequestGateError(ValueError):
@@ -323,6 +323,16 @@ def create_pull_request(
         user_id=user_id, db_path=db_path,
     )
     record_audit_event("pull_request.created", "pull_request", record["id"], actor_user_id=user_id, detail={"repository_id": repository_id, "candidate_patch_id": candidate_patch_id, "pr_number": record["pr_number"], "head_branch": branch, "base_branch": base_branch}, db_path=db_path)
+    try:
+        record_notification_event(
+            repository_id, "pull_request.created", severity="INFO",
+            title=f"Pull request opened: {title}",
+            body=f"Pull request {record['pr_url'] or record['pr_number']} opened for {patch_snapshot.component}.",
+            payload={"pull_request_id": record["id"], "pr_number": record["pr_number"], "pr_url": record["pr_url"]},
+            user_id=user_id, db_path=db_path,
+        )
+    except Exception:
+        pass
     return record
 
 

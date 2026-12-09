@@ -51,6 +51,7 @@ from core.patches import CandidatePatchError, discard_candidate_patch, generate_
 from core.verification import create_and_run_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
+from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -1247,6 +1248,80 @@ def health_trends(repo_id: str, limit: int = Query(default=10, ge=1, le=100), us
     if not repo:
         raise HTTPException(404, "Repository not found.")
     return repository_health_trends(repo_id, limit=limit)
+
+
+# --- Notifications & policies (Milestone 12) ---
+
+
+class MaintenancePolicyUpdateRequest(BaseModel):
+    notify_min_severity: str | None = None
+    webhook_enabled: bool = False
+    webhook_url: str | None = Field(default=None, max_length=2000)
+
+
+@app.get("/api/repositories/{repo_id}/maintenance-policy", tags=["notifications"])
+def maintenance_policy_get(repo_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return get_maintenance_policy(repo_id)
+
+
+@app.put("/api/repositories/{repo_id}/maintenance-policy", tags=["notifications"])
+def maintenance_policy_update(repo_id: str, req: MaintenancePolicyUpdateRequest, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    if "webhook_url" not in req.model_fields_set:
+        webhook_arg: object = WEBHOOK_KEEP
+    elif not req.webhook_url:
+        webhook_arg = WEBHOOK_CLEAR
+    else:
+        webhook_arg = req.webhook_url
+    try:
+        policy = set_maintenance_policy(repo_id, notify_min_severity=req.notify_min_severity, webhook_enabled=req.webhook_enabled, webhook_url=webhook_arg)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    record_audit_event("maintenance_policy.updated", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"notify_min_severity": req.notify_min_severity, "webhook_enabled": req.webhook_enabled, "has_webhook_url": policy.get("has_webhook_url")})
+    return policy
+
+
+@app.get("/api/repositories/{repo_id}/notifications", tags=["notifications"])
+def notifications_list(repo_id: str, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_notifications(repo_id, user["id"], limit=limit, offset=offset)
+
+
+@app.post("/api/repositories/{repo_id}/notifications/{notification_id}/dispatch", tags=["notifications"])
+def notification_dispatch(repo_id: str, notification_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    from core.db import db_session
+    from core.models import Notification
+    with db_session() as session:
+        rec = session.get(Notification, notification_id)
+        owned = bool(rec and rec.repository_id == repo_id and rec.user_id == user["id"])
+    if not owned:
+        raise HTTPException(404, "Notification not found.")
+    result = dispatch_notification(notification_id)
+    record_audit_event("notification.dispatched", "notification", notification_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "status": (result or {}).get("status")})
+    return result
+
+
+@app.post("/api/repositories/{repo_id}/notifications/dispatch-pending", tags=["notifications"])
+def notifications_dispatch_pending(repo_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    result = dispatch_pending_notifications(limit=10)
+    items = [item for item in result.get("items") or [] if item.get("repository_id") == repo_id]
+    record_audit_event("notification.dispatch_pending", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"dispatched_for_repository": len(items)})
+    return {"repository_id": repo_id, "dispatched": len(items), "items": items}
 
 
 # --- GitHub integration (Milestone 5) ---

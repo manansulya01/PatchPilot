@@ -14,7 +14,7 @@ from sqlalchemy import Select, case, func, select
 
 from .config import get_settings
 from .db import db_session, ensure_db
-from .models import AuditEvent, AuthSession, Finding, Repository, Scan, User
+from .models import AuditEvent, AuthSession, Finding, MaintenancePolicy, Notification, Repository, Scan, User
 
 _LOGIN_ATTEMPTS: dict[str, list[datetime]] = {}
 
@@ -326,6 +326,83 @@ def mark_scan_running(scan_id: str, worker_id: str | None = None, db_path: str |
             scan.attempt_count = (scan.attempt_count or 0) + 1
 
 
+# --- Notifications (Milestone 12) ---
+
+SEVERITY_RANK = {"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+
+
+def _notification_dict(r: Notification) -> dict[str, Any]:
+    return {
+        "id": r.id, "repository_id": r.repository_id, "user_id": r.user_id,
+        "event_type": r.event_type, "severity": r.severity, "title": r.title or "",
+        "body": r.body or "", "payload": r.payload_json or {}, "status": r.status,
+        "error_detail": r.error_detail or "", "delivered_at": _dt(r.delivered_at),
+        "created_at": _dt(r.created_at), "metadata": r.metadata_json or {},
+    }
+
+
+def _add_notification(
+    session,
+    repository_id: str,
+    user_id: str | None,
+    event_type: str,
+    severity: str | None,
+    title: str,
+    body: str,
+    payload: dict[str, Any] | None = None,
+) -> Notification | None:
+    """Create a notification when a maintenance policy opts in.
+
+    Returns None when no policy exists or the event severity is below the
+    policy threshold. Webhook-backed policies start PENDING dispatch;
+    recorded-only policies are stored as RECORDED.
+    """
+    policy = session.scalar(select(MaintenancePolicy).where(MaintenancePolicy.repository_id == repository_id))
+    if not policy:
+        return None
+    effective = (severity or "INFO").upper()
+    if policy.notify_min_severity:
+        if SEVERITY_RANK.get(effective, 0) < SEVERITY_RANK.get(str(policy.notify_min_severity).upper(), 0):
+            return None
+    status = "PENDING" if (policy.webhook_enabled and policy.webhook_url_encrypted) else "RECORDED"
+    rec = Notification(
+        id=_new_id("ntf"), repository_id=repository_id, user_id=user_id,
+        event_type=event_type, severity=effective, title=title[:500], body=body[:2000],
+        payload_json=payload or {}, status=status, created_at=_now(),
+    )
+    session.add(rec)
+    session.flush()
+    return rec
+
+
+def record_notification_event(
+    repository_id: str,
+    event_type: str,
+    *,
+    severity: str | None = None,
+    title: str = "",
+    body: str = "",
+    payload: dict[str, Any] | None = None,
+    user_id: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        repo = session.get(Repository, repository_id)
+        if not repo:
+            return None
+        rec = _add_notification(session, repository_id, user_id or repo.owner_id, event_type, severity, title, body, payload)
+        return _notification_dict(rec) if rec else None
+
+
+def _max_severity(summary: dict[str, Any]) -> str:
+    by_severity = summary.get("by_severity") or {}
+    best = "INFO"
+    for sev, count in by_severity.items():
+        if int(count or 0) > 0 and SEVERITY_RANK.get(str(sev).upper(), 0) > SEVERITY_RANK.get(best, 0):
+            best = str(sev).upper()
+    return best
+
+
 def complete_scan(scan_id: str, *, inventory: dict[str, Any], findings_report: dict[str, Any], db_path: str | Path | None = None) -> dict[str, Any]:
     now = _now()
     with db_session(db_path) as session:
@@ -347,6 +424,14 @@ def complete_scan(scan_id: str, *, inventory: dict[str, Any], findings_report: d
             repo.last_scan_id = scan_id
             repo.updated_at = now
         _upsert_findings(session, scan.repository_id, scan_id, findings_report.get("findings", []), now)
+        _summary = findings_report.get("summary", {}) or {}
+        _add_notification(
+            session, scan.repository_id, repo.owner_id if repo else scan.requested_by_user_id,
+            "scan.completed", _max_severity(_summary),
+            f"Scan completed for {_summary.get('total', 0)} finding(s)",
+            f"Scan {scan_id} completed with {(_summary.get('by_status') or {}).get('OPEN', 0)} open finding(s).",
+            {"scan_id": scan_id, "summary": _summary},
+        )
         session.flush()
         return _scan_dict(scan)
 
@@ -365,6 +450,13 @@ def fail_scan(scan_id: str, error: str, db_path: str | Path | None = None) -> di
         repo = session.get(Repository, scan.repository_id)
         if repo:
             repo.updated_at = now
+        _add_notification(
+            session, scan.repository_id, repo.owner_id if repo else scan.requested_by_user_id,
+            "scan.failed", "HIGH",
+            "Scan failed",
+            f"Scan {scan_id} failed: {str(error)[:300]}",
+            {"scan_id": scan_id, "error": str(error)[:500]},
+        )
         session.flush()
         return _scan_dict(scan)
 

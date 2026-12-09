@@ -289,3 +289,17 @@
 - Test results: batches green (8 passed + 21 passed, 1 skipped PG in migrations batch).
 - Known limitations: polling-based scheduling (worker loop), no CI-failure ingestion or notifications yet (planned next), schedule times based on last scheduled/scan timestamps.
 - Next step: M12 notifications + repository maintenance policies; then pipeline-status UX (M13), hardening/observability (M14), release (M15/M16 definitions recorded in ROADMAP updates).
+
+## 2026-12-09 - Milestone 12 notifications and maintenance policies
+
+- Date: 2026-12-09
+- Milestone: Milestone 12 (notifications + repository maintenance policies)
+- Implemented features:
+  - Migration `0011_notifications`: per-repository `maintenance_policies` (min-severity threshold, encrypted webhook URL) and `notifications` (typed events, PENDING/SENT/FAILED/RECORDED).
+  - Notification creation hooks: scan completed/failed in store, verification completed, pull request created — opt-in per repository policy with severity threshold filtering.
+  - Webhook dispatch with SSRF guards (HTTPS required except localhost dev, no embedded credentials, private/reserved IP literal hosts rejected, no redirects), bounded timeout, failures recorded never raised; scan worker sweeps PENDING notifications.
+  - API + UI: policy get/set (URL never returned, host only), notification list/dispatch endpoints, policy controls in repository detail.
+- Tests executed: compileall; node --check; pytest batches (notifications+maintenance 12 passed incl. masking, SSRF rejection, threshold filtering, MockTransport dispatch SENT/FAILED; verification+PR 12 passed; migrations upgrade/downgrade pass after inline-unique-constraint fix).
+- Test results: batches green (24 passed in final two batches + migrations).
+- Known limitations: single threshold (not per-event rules), no email/Slack providers, webhook payload unsigned (URL secrecy is the credential), DNS-rebinding residual risk documented by literal-IP checks only.
+- Next step: M13 pipeline-status UX (single lifecycle view per finding), then M14 hardening/observability, M15 deployment packaging, M16 release validation/report.

@@ -198,6 +198,8 @@ async function openRepository(repoId) {
     await loadInventory(repoId);
     await loadScanSchedule(repoId);
     await loadHealthTrends(repoId);
+    await loadPolicy(repoId);
+    await loadNotifications(repoId);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -366,6 +368,38 @@ async function loadHealthTrends(repoId) {
     const trends = await api(`/api/repositories/${encodeURIComponent(repoId)}/health-trends?limit=10`);
     const lines = (trends.points || []).map(pt => `${fmtDate(pt.completed_at)} open=${pt.open} total=${pt.total}`);
     $("health-trends-detail").textContent = lines.length ? lines.join("\n") + `\nCurrent open: ${trends.current_open_total}` : "No completed scans yet.";
+  } catch (_) {}
+}
+
+async function loadPolicy(repoId) {
+  try {
+    const policy = await api(`/api/repositories/${encodeURIComponent(repoId)}/maintenance-policy`);
+    $("policy-min-severity").value = policy.notify_min_severity || "";
+    $("policy-webhook-enabled").checked = Boolean(policy.webhook_enabled);
+    $("policy-webhook-url").placeholder = policy.has_webhook_url ? `Saved (${policy.webhook_host || "configured"}); blank keeps it` : "Webhook URL (blank keeps saved)";
+  } catch (_) {}
+}
+
+async function savePolicy() {
+  if (!currentRepoId) return;
+  const msg = $("policy-message");
+  msg.textContent = "Saving policy…"; msg.classList.remove("error");
+  try {
+    const url = $("policy-webhook-url").value.trim();
+    const body = {notify_min_severity: $("policy-min-severity").value || null, webhook_enabled: $("policy-webhook-enabled").checked};
+    if (url) body.webhook_url = url;
+    const policy = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/maintenance-policy`, {method:"PUT", body: JSON.stringify(body)});
+    $("policy-webhook-url").value = "";
+    msg.textContent = `Policy saved (notify at ${policy.notify_min_severity || "any severity"}; webhook ${policy.has_webhook_url ? policy.webhook_host : "not configured"}).`;
+    await loadPolicy(currentRepoId);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function loadNotifications(repoId) {
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(repoId)}/notifications?limit=20`);
+    const items = data.items || [];
+    $("notifications-detail").textContent = items.length ? items.map(n => `${fmtDate(n.created_at)} [${n.event_type}/${n.severity || "-"}] ${n.title} (${n.status})`).join("\n") : "No notifications yet. Configure a policy and run a scan.";
   } catch (_) {}
 }
 
@@ -788,6 +822,7 @@ $("github-disconnect-btn")?.addEventListener("click", disconnectGithub);
 $("github-sync-btn")?.addEventListener("click", syncGithubRepos);
 $("run-scan-btn").addEventListener("click", runScan);
 $("save-scan-schedule-btn").addEventListener("click", saveScanSchedule);
+$("save-policy-btn").addEventListener("click", savePolicy);
 $("refresh-findings").addEventListener("click", loadFindings);
 $("close-finding-detail").addEventListener("click", () => $("finding-detail-panel").classList.add("hidden"));
 $("investigate-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) runInvestigation(currentFindingKey); });
