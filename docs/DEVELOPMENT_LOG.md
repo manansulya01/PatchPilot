@@ -303,3 +303,15 @@
 - Test results: batches green (24 passed in final two batches + migrations).
 - Known limitations: single threshold (not per-event rules), no email/Slack providers, webhook payload unsigned (URL secrecy is the credential), DNS-rebinding residual risk documented by literal-IP checks only.
 - Next step: M13 pipeline-status UX (single lifecycle view per finding), then M14 hardening/observability, M15 deployment packaging, M16 release validation/report.
+
+## 2026-12-09 - Milestone 13 pipeline status
+
+- Date: 2026-12-09
+- Milestone: Milestone 13 (pipeline-status UX / lifecycle aggregate)
+- Implemented features:
+  - `GET /api/repositories/{repo}/findings/{key}/pipeline` (`core/pipeline.py`, registered before the catch-all finding route): per-stage latest/count evidence for finding, investigation, repair plan, candidate patch, verification (incl. passed-patched flag), approval, pull request, plus derived `current_stage` and deterministic `next_actions`.
+  - Finding-detail Pipeline status section (auto-loads on finding open, manual refresh).
+- Tests executed: compileall; node --check; pytest test_pipeline_status + test_investigations (6 passed, incl. full finding->investigation->plan->patch->verification->approved->pull_request progression and owner-scope 404s).
+- Test results: 6 passed in touched batches.
+- Known limitations: notification stage is repository-scoped (no finding FK in schema); discarded-patch stage derives from latest patch only.
+- Next step: M14 hardening/observability sweep; M15 deployment packaging; M16 final validation + release report.

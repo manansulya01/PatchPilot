@@ -215,6 +215,10 @@
               <p class="muted-text">Approval requires a PASSED patched-mode verification. Pull requests always require human approval and are never merged automatically.</p>
               <div class="run-row"><div></div><button class="secondary-button" id="approve-patch-btn" disabled>Approve patch</button><button class="secondary-button" id="pr-dry-btn" disabled>Create PR (dry-run)</button><button class="primary-button" id="pr-live-btn" disabled>Open pull request</button></div>
               <p id="pull-request-message" class="settings-message">Approval and PR actions unlock after a candidate patch is generated.</p>
+              <h3>Pipeline status</h3>
+              <p id="pipeline-message" class="settings-message">Loading pipeline state…</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="pipeline-refresh-btn">Refresh pipeline</button></div>
+              <pre class="output-code"><code id="pipeline-detail"></code></pre>
             </div>
           </div>
         </section>

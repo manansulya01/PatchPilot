@@ -301,6 +301,7 @@ async function openFinding(findingKey) {
     $("finding-detail-action").textContent = f.recommended_action || "No recommended action recorded.";
     await loadFindingInvestigations(findingKey);
     await loadFindingRepairPlans(findingKey);
+    await loadPipeline(findingKey);
     $("investigate-btn").disabled = false;
     $("repair-plan-btn").disabled = false;
     currentPatchId = null;
@@ -579,6 +580,15 @@ async function runVerification(mode) {
   } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
 }
 
+async function loadPipeline(findingKey) {
+  const msg = $("pipeline-message");
+  try {
+    const pipeline = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/findings/${encodeURIComponent(findingKey)}/pipeline`);
+    msg.textContent = `Current stage: ${pipeline.current_stage}. Next: ${(pipeline.next_actions || []).join(" ")}`;
+    $("pipeline-detail").textContent = JSON.stringify(pipeline, null, 2);
+  } catch (e) { msg.textContent = e.message; }
+}
+
 async function approvePatch() {
   if (!currentRepoId || !currentPatchId) return;
   const msg = $("pull-request-message");
@@ -833,6 +843,7 @@ $("verify-baseline-btn").addEventListener("click", () => runVerification("baseli
 $("approve-patch-btn").addEventListener("click", approvePatch);
 $("pr-dry-btn").addEventListener("click", () => createPullRequest(true));
 $("pr-live-btn").addEventListener("click", () => createPullRequest(false));
+$("pipeline-refresh-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) loadPipeline(currentFindingKey); });
 document.querySelectorAll(".subtab").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll(".subtab").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".subtab-panel").forEach(p => p.classList.add("hidden"));

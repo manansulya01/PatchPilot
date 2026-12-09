@@ -52,6 +52,7 @@ from core.verification import create_and_run_verification, get_verification, lis
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
+from core.pipeline import get_finding_pipeline
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -839,6 +840,17 @@ def repositories_findings(
     return list_findings(repo_id, status=status, severity=severity, category=category, q=q, limit=limit, offset=offset)
 
 
+@app.get("/api/repositories/{repo_id}/findings/{finding_key:path}/pipeline", tags=["pipeline"])
+def finding_pipeline(repo_id: str, finding_key: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        return get_finding_pipeline(repo_id, finding_key)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
 @app.get("/api/repositories/{repo_id}/findings/{finding_key:path}", tags=["findings"])
 def repositories_finding_detail(repo_id: str, finding_key: str, user: dict = Depends(get_current_user)):
     repo = get_repository(repo_id, owner_id=user["id"])
@@ -1322,6 +1334,7 @@ def notifications_dispatch_pending(repo_id: str, request: Request, user: dict = 
     items = [item for item in result.get("items") or [] if item.get("repository_id") == repo_id]
     record_audit_event("notification.dispatch_pending", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"dispatched_for_repository": len(items)})
     return {"repository_id": repo_id, "dispatched": len(items), "items": items}
+
 
 
 # --- GitHub integration (Milestone 5) ---
