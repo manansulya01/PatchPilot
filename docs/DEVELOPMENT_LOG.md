@@ -185,3 +185,17 @@
 - Test results: 106 passed, 1 skipped, 5 warnings.
 - Known limitations: no investigation UI yet; no AI explanation flow; no comparison view; evidence collection is deterministic/minimal (foundation).
 - Next step: expand M6 UI/history/comparisons and continue M7-M10.
+
+
+## 2026-12-09 - Milestone 5 reliability checkpoint + M6 foundation update
+
+- Date: 2026-12-09
+- Milestone: Milestone 5 (webhook reliability) / M6 (foundation)
+- Implemented features:
+  - Webhook delivery states expanded: `received`, `processing`, `processed`, `failed_retry`, `dead_letter`, `ignored`, `duplicate`; `next_attempt_at`, `locked_at`, attempt tracking.
+  - Durable webhook retry: claim/backoff, exponential backoff with jitter, max attempts -> dead letter, stale-processing recovery, audit transitions.
+  - Timezone-safe datetime comparisons in webhook retry logic.
+- Tests executed: `python -m compileall -q app.py core tests`; `python -m pytest -q` (full).
+- Test results: 106 passed, 1 skipped, 5 warnings.
+- Commit: `0b43e11` (webhook reliability); CI [48264363537](https://github.com/manansulya01/PatchPilot/actions/runs/48264363537) success (tested SHA `0b43e1172f4a38820b9a7c14f6ab662ea235bf0b`).
+- Next step: finish M6 investigation UI/history/comparison, then M7 repair planning.
