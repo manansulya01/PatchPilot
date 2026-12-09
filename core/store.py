@@ -289,6 +289,9 @@ def _repo_dict(r: Repository) -> dict[str, Any]:
         "id": r.id, "owner_id": r.owner_id, "name": r.name, "path": r.path,
         "created_at": _dt(r.created_at), "updated_at": _dt(r.updated_at),
         "last_scanned_at": _dt(r.last_scanned_at), "last_scan_id": r.last_scan_id,
+        "scan_schedule_enabled": bool(getattr(r, "scan_schedule_enabled", False)),
+        "scan_interval_hours": int(getattr(r, "scan_interval_hours", 24) or 24),
+        "last_scheduled_scan_at": _dt(getattr(r, "last_scheduled_scan_at", None)),
         "metadata": r.metadata_json or {},
     }
 

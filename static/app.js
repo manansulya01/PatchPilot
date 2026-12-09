@@ -196,6 +196,8 @@ async function openRepository(repoId) {
     $("repo-last-scan").textContent = fmtDate(currentRepo.last_scanned_at);
     await Promise.all([loadRepoSummary(repoId), loadFindings(), loadHistory(repoId), loadInvestigations(repoId)]);
     await loadInventory(repoId);
+    await loadScanSchedule(repoId);
+    await loadHealthTrends(repoId);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -336,6 +338,34 @@ async function loadInventory(repoId) {
       <td>${escapeHtml(d.constraint_assessment || "")}</td>
       <td class="mono-cell">${escapeHtml(d.lockfile || "")}</td>
     </tr>`).join("");
+  } catch (_) {}
+}
+
+async function loadScanSchedule(repoId) {
+  try {
+    const schedule = await api(`/api/repositories/${encodeURIComponent(repoId)}/scan-schedule`);
+    $("scan-schedule-enabled").checked = Boolean(schedule.enabled);
+    $("scan-interval-hours").value = schedule.interval_hours || 24;
+    $("scan-schedule-next").textContent = schedule.enabled ? `Next due: ${fmtDate(schedule.next_due_at)}` : "Scheduling off";
+  } catch (_) {}
+}
+
+async function saveScanSchedule() {
+  if (!currentRepoId) return;
+  const msg = $("scan-schedule-message");
+  msg.textContent = "Saving schedule…"; msg.classList.remove("error");
+  try {
+    const body = {enabled: $("scan-schedule-enabled").checked, interval_hours: Number($("scan-interval-hours").value || 24)};
+    const schedule = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/scan-schedule`, {method:"PUT", body: JSON.stringify(body)});
+    msg.textContent = schedule.enabled ? `Scheduled scans enabled every ${schedule.interval_hours}h. Next due: ${fmtDate(schedule.next_due_at)}.` : "Scheduled scans disabled.";
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function loadHealthTrends(repoId) {
+  try {
+    const trends = await api(`/api/repositories/${encodeURIComponent(repoId)}/health-trends?limit=10`);
+    const lines = (trends.points || []).map(pt => `${fmtDate(pt.completed_at)} open=${pt.open} total=${pt.total}`);
+    $("health-trends-detail").textContent = lines.length ? lines.join("\n") + `\nCurrent open: ${trends.current_open_total}` : "No completed scans yet.";
   } catch (_) {}
 }
 
@@ -757,6 +787,7 @@ $("github-oauth-btn")?.addEventListener("click", startGithubOAuth);
 $("github-disconnect-btn")?.addEventListener("click", disconnectGithub);
 $("github-sync-btn")?.addEventListener("click", syncGithubRepos);
 $("run-scan-btn").addEventListener("click", runScan);
+$("save-scan-schedule-btn").addEventListener("click", saveScanSchedule);
 $("refresh-findings").addEventListener("click", loadFindings);
 $("close-finding-detail").addEventListener("click", () => $("finding-detail-panel").classList.add("hidden"));
 $("investigate-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) runInvestigation(currentFindingKey); });

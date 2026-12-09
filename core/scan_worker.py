@@ -56,6 +56,11 @@ class ScanWorker:
         while not self._stop.is_set():
             try:
                 recover_stale_scans(db_path=self.db_path)
+                try:
+                    from .maintenance import schedule_due_scans
+                    schedule_due_scans(db_path=self.db_path)
+                except Exception:
+                    log.exception("scheduled scan sweep failed")
                 worked = self.run_once()
             except Exception:
                 log.exception("scan worker loop error")

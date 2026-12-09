@@ -54,6 +54,9 @@ class Repository(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     last_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_scan_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scan_schedule_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    scan_interval_hours: Mapped[int] = mapped_column(Integer, default=24)
+    last_scheduled_scan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
     owner = relationship("User", back_populates="repositories")

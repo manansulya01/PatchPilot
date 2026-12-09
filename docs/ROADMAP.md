@@ -103,10 +103,12 @@ Acceptance criteria:
 
 ## Phase 5 — Continuous maintenance
 
-- Scheduled scans.
+Status: scheduled scans and health trends implemented (Milestone 11); CI-failure ingestion, regression monitoring, and notifications remain planned.
+
+- Scheduled scans. _(Implemented: per-repository schedule with due-scan sweep in the scan worker.)_
 - CI failure ingestion.
 - Regression monitoring after merge.
-- Maintenance queue and repository health trends.
+- Maintenance queue and repository health trends. _(Health trends implemented; queue views partial via findings/scans.)_
 - Team notifications and configurable policies.
 
 ## Phase 6 — Expand beyond dependency maintenance

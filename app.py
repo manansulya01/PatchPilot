@@ -50,6 +50,7 @@ from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_p
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
 from core.verification import create_and_run_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
+from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -1192,6 +1193,60 @@ def pull_request_get(repo_id: str, pr_id: str, user: dict = Depends(get_current_
     if not record:
         raise HTTPException(404, "Pull request record not found.")
     return record
+
+
+# --- Continuous maintenance (Milestone 11) ---
+
+
+class ScanScheduleUpdateRequest(BaseModel):
+    enabled: bool = False
+    interval_hours: int = Field(default=24, ge=1, le=720)
+
+
+@app.get("/api/repositories/{repo_id}/scan-schedule", tags=["maintenance"])
+def scan_schedule_get(repo_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return get_scan_schedule(repo_id)
+
+
+@app.put("/api/repositories/{repo_id}/scan-schedule", tags=["maintenance"])
+def scan_schedule_update(repo_id: str, req: ScanScheduleUpdateRequest, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        schedule = set_scan_schedule(repo_id, enabled=req.enabled, interval_hours=req.interval_hours)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    record_audit_event("repository.scan_schedule_updated", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"enabled": req.enabled, "interval_hours": req.interval_hours})
+    return schedule
+
+
+@app.post("/api/repositories/{repo_id}/scan-schedule/run-due", tags=["maintenance"])
+def scan_schedule_run_due(repo_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    result = schedule_due_scans()
+    created = [scan for scan in result.get("created") or [] if scan.get("repository_id") == repo_id]
+    record_audit_event("maintenance.schedule_run", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"created_for_repository": len(created), "created_total": result.get("created_count")})
+    try:
+        get_scan_worker().wake()
+    except Exception:
+        pass
+    return {"repository_id": repo_id, "created_count": len(created), "created": created, "checked_at": result.get("checked_at")}
+
+
+@app.get("/api/repositories/{repo_id}/health-trends", tags=["maintenance"])
+def health_trends(repo_id: str, limit: int = Query(default=10, ge=1, le=100), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return repository_health_trends(repo_id, limit=limit)
 
 
 # --- GitHub integration (Milestone 5) ---

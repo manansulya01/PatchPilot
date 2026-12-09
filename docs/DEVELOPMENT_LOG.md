@@ -275,3 +275,17 @@
 - Test results: batches green (8 passed + 6 + 9 + 15 passed, 1 skipped PG; full accounting with prior batches = 141 passed, 1 skipped expected in CI).
 - Known limitations: live PR creation not validated against real GitHub (mocked client); branch reuse collisions surface as FAILED records; no auto-merge by design.
 - Next step: define/implement M11 continuous maintenance (scheduled scans, regression monitoring) per ROADMAP Phase 5, then release hardening.
+
+## 2026-12-09 - Milestone 11 continuous maintenance (scheduled scans + health trends)
+
+- Date: 2026-12-09
+- Milestone: Milestone 11 (continuous maintenance foundation, ROADMAP Phase 5 start)
+- Implemented features:
+  - Migration `0010_scan_schedules`: per-repository enabled flag + interval (1-720h) + last-scheduled timestamp.
+  - Maintenance service (`core/maintenance.py`): schedule get/set, due-scan sweep with QUEUED/RUNNING dedupe, audit events; scan worker sweeps due schedules each loop; manual run-due endpoint for ops/tests.
+  - Health trends endpoint: per-scan open/total/severity history from stored summaries, current open-by-severity, delta vs previous scan.
+  - API + UI schedule controls and health-trend view in repository detail.
+- Tests executed: compileall; node --check; pytest batches (test_maintenance 5 passed incl. due-once semantics, disabled, owner scope, trends; migrations/app/repository batches green).
+- Test results: batches green (8 passed + 21 passed, 1 skipped PG in migrations batch).
+- Known limitations: polling-based scheduling (worker loop), no CI-failure ingestion or notifications yet (planned next), schedule times based on last scheduled/scan timestamps.
+- Next step: M12 notifications + repository maintenance policies; then pipeline-status UX (M13), hardening/observability (M14), release (M15/M16 definitions recorded in ROADMAP updates).
