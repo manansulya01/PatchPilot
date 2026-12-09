@@ -118,6 +118,7 @@
 
             <div class="subtabs">
               <button class="subtab active" data-subtab="findings-tab">Findings</button>
+              <button class="subtab" data-subtab="investigations-tab">Investigations</button>
               <button class="subtab" data-subtab="inventory-tab">Dependency inventory</button>
               <button class="subtab" data-subtab="history-tab">Scan history</button>
             </div>
@@ -133,6 +134,13 @@
               <div id="findings-error" class="inline-error hidden"></div>
               <div id="findings-empty" class="empty-inline hidden">No findings match the current filters.</div>
               <div class="table-wrap"><table class="data-table"><thead><tr><th>Severity</th><th>Category</th><th>Component</th><th>Title</th><th>Status</th></tr></thead><tbody id="findings-body"></tbody></table></div>
+            </div>
+
+            <div id="investigations-tab" class="subtab-panel hidden">
+              <div id="investigations-loading" class="inline-loading hidden">Loading investigations…</div>
+              <div id="investigations-error" class="inline-error hidden"></div>
+              <div id="investigations-empty" class="empty-inline hidden">No investigations recorded for this repository yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Finding</th><th>Summary</th><th>Confidence</th><th>Created</th></tr></thead><tbody id="investigations-body"></tbody></table></div>
             </div>
 
             <div id="inventory-tab" class="subtab-panel hidden">
@@ -160,6 +168,16 @@
               <pre class="output-code"><code id="finding-detail-evidence"></code></pre>
               <h3>Recommended action</h3>
               <p id="finding-detail-action" class="analysis-text"></p>
+              <h3>Investigation</h3>
+              <div class="run-row"><div></div><button class="primary-button" id="investigate-btn">Run investigation</button></div>
+              <p id="investigation-message" class="settings-message"></p>
+              <div id="investigation-explanation" class="analysis-text"></div>
+              <div id="finding-investigations-loading" class="inline-loading hidden">Loading investigations…</div>
+              <div id="finding-investigations-error" class="inline-error hidden"></div>
+              <div id="finding-investigations-empty" class="empty-inline hidden">No investigations recorded for this finding yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Created</th><th>Finding</th><th>Confidence</th><th>Summary</th><th></th></tr></thead><tbody id="finding-investigations-body"></tbody></table></div>
+              <div class="run-row"><div></div><button class="secondary-button" id="investigation-compare-btn" disabled>Compare with previous investigation</button></div>
+              <div id="investigation-compare-result" class="analysis-text"></div>
             </div>
           </div>
         </section>

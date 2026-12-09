@@ -8,6 +8,7 @@ let lastReport = null;
 let toastTimer = null;
 let currentRepoId = null;
 let currentRepo = null;
+let currentFindingKey = null;
 let authToken = localStorage.getItem("patchpilot_token") || "";
 let authUser = null;
 
@@ -192,7 +193,7 @@ async function openRepository(repoId) {
     $("repo-detail-title").textContent = currentRepo.name;
     $("repo-detail-path").textContent = currentRepo.path;
     $("repo-last-scan").textContent = fmtDate(currentRepo.last_scanned_at);
-    await Promise.all([loadRepoSummary(repoId), loadFindings(), loadHistory(repoId)]);
+    await Promise.all([loadRepoSummary(repoId), loadFindings(), loadHistory(repoId), loadInvestigations(repoId)]);
     await loadInventory(repoId);
   } catch (e) { toast(e.message, true); }
 }
@@ -280,6 +281,7 @@ async function loadFindings() {
 
 async function openFinding(findingKey) {
   if (!currentRepoId) return;
+  currentFindingKey = findingKey;
   try {
     const f = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/findings/${encodeURIComponent(findingKey)}`);
     $("finding-detail-panel").classList.remove("hidden");
@@ -292,6 +294,12 @@ async function openFinding(findingKey) {
     $("fd-verification").textContent = f.verification_status || "-";
     $("finding-detail-evidence").textContent = JSON.stringify(f.evidence || [], null, 2);
     $("finding-detail-action").textContent = f.recommended_action || "No recommended action recorded.";
+    await loadFindingInvestigations(findingKey);
+    $("investigate-btn").disabled = false;
+    $("investigation-compare-btn").disabled = true;
+    $("investigation-message").textContent = "Run a deterministic investigation for this finding. AI explanations are grounded in the collected evidence and never claim verification.";
+    $("investigation-explanation").textContent = "";
+    $("investigation-compare-result").textContent = "";
     $("finding-detail-panel").scrollIntoView({behavior:"smooth", block:"start"});
   } catch (e) { toast(e.message, true); }
 }
@@ -334,6 +342,96 @@ async function loadHistory(repoId) {
       <td>${escapeHtml(String(s.findings_summary?.by_status?.OPEN ?? "—"))}</td>
     </tr>`).join("");
   } catch (_) {}
+}
+
+async function loadInvestigations(repoId) {
+  const listBody = $("investigations-body");
+  const loading = $("investigations-loading");
+  const error = $("investigations-error");
+  const empty = $("investigations-empty");
+  if (!listBody) return;
+  listBody.innerHTML = "";
+  if (loading) loading.classList.remove("hidden");
+  if (error) error.classList.add("hidden");
+  if (empty) empty.classList.add("hidden");
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(repoId)}/investigations?limit=200`);
+    const items = data.items || [];
+    if (!items.length) { if (empty) empty.classList.add("hidden"); return; }
+    if (empty) empty.classList.add("hidden");
+    listBody.innerHTML = items.map(inv => `<tr class="clickable-row" data-finding-key="${escapeHtml(inv.finding_key || "")}">
+      <td class="mono-cell">${escapeHtml(inv.finding_key || "—")}</td>
+      <td>${escapeHtml(inv.summary || "")}</td>
+      <td><span class="badge">${escapeHtml(inv.confidence || "—")}</span></td>
+      <td>${escapeHtml(fmtDate(inv.created_at))}</td>
+    </tr>`).join("");
+    listBody.querySelectorAll("[data-finding-key]").forEach(row => row.addEventListener("click", () => openFinding(row.dataset.findingKey)));
+  } catch (e) {
+    if (loading) loading.classList.add("hidden");
+    if (error) { error.textContent = e.message; error.classList.remove("hidden"); }
+  }
+}
+
+async function loadFindingInvestigations(findingKey) {
+  const body = $("finding-investigations-body");
+  const loading = $("finding-investigations-loading");
+  const error = $("finding-investigations-error");
+  const empty = $("finding-investigations-empty");
+  if (!body) return;
+  body.innerHTML = "";
+  if (loading) loading.classList.remove("hidden");
+  if (error) error.classList.add("hidden");
+  if (empty) empty.classList.add("hidden");
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/investigations?finding_key=${encodeURIComponent(findingKey)}&limit=50`);
+    const items = data.items || [];
+    if (!items.length) { if (empty) empty.classList.add("hidden"); return; }
+    if (empty) empty.classList.add("hidden");
+    body.innerHTML = items.map(inv => `<tr>
+      <td>${escapeHtml(fmtDate(inv.created_at))}</td>
+      <td class="mono-cell">${escapeHtml(inv.finding_key || "")}</td>
+      <td><span class="badge">${escapeHtml(inv.confidence || "—")}</span></td>
+      <td>${escapeHtml(inv.summary || "")}</td>
+      <td><button class="text-button" data-investigation-explain="${escapeHtml(inv.id)}">Explain</button></td>
+    </tr>`).join("");
+    body.querySelectorAll("[data-investigation-explain]").forEach(btn => btn.addEventListener("click", () => explainInvestigation(btn.dataset.investigationExplain)));
+    $("investigation-compare-btn").disabled = items.length < 2;
+  } catch (e) {
+    if (loading) loading.classList.add("hidden");
+    if (error) { error.textContent = e.message; error.classList.remove("hidden"); }
+  }
+}
+
+async function runInvestigation(findingKey) {
+  if (!currentRepoId) return;
+  const msg = $("investigation-message");
+  msg.textContent = "Running investigation…"; msg.classList.remove("error");
+  try {
+    const inv = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/findings/${encodeURIComponent(findingKey)}/investigations`, {method:"POST"});
+    msg.textContent = `Investigation ${inv.id} recorded. Review the evidence below.`;
+    await loadFindingInvestigations(findingKey);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function explainInvestigation(investigationId) {
+  const box = $("investigation-explanation");
+  box.textContent = "Requesting AI explanation grounded in collected evidence…";
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/investigations/${encodeURIComponent(investigationId)}/explanation`, {method:"POST"});
+    const grounding = data.grounding || {};
+    box.innerHTML = `<p>${escapeHtml(data.explanation)}</p><p class="muted-text">Grounded in: ${escapeHtml((grounding.sources || []).join(", "))} · Model: ${escapeHtml(String(data.model || ""))} · Verification: ${escapeHtml(String((data.verification || {}).label || "NOT RUN"))}</p>`;
+  } catch (e) { box.textContent = "AI explanation unavailable: " + e.message; }
+}
+
+async function compareInvestigation(findingKey) {
+  const resultBox = $("investigation-compare-result");
+  resultBox.textContent = "Comparing investigations…";
+  try {
+    const data = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/investigations/compare?finding_key=${encodeURIComponent(findingKey)}`);
+    if (!data.has_comparison) { resultBox.textContent = data.summary || "No comparison available yet."; return; }
+    const diff = data.diff || {};
+    resultBox.innerHTML = `<p>${escapeHtml(data.summary)}</p><p>Changed: ${data.changed ? "yes" : "no"} · Facts ${diff.facts_before ?? 0} → ${diff.facts_after ?? 0} · Evidence ${diff.evidence_before ?? 0} → ${diff.evidence_after ?? 0} · Hypotheses ${diff.hypotheses_before ?? 0} → ${diff.hypotheses_after ?? 0}</p>`;
+  } catch (e) { resultBox.textContent = e.message; }
 }
 
 /* Existing debug workspace logic */
@@ -546,6 +644,8 @@ $("github-sync-btn")?.addEventListener("click", syncGithubRepos);
 $("run-scan-btn").addEventListener("click", runScan);
 $("refresh-findings").addEventListener("click", loadFindings);
 $("close-finding-detail").addEventListener("click", () => $("finding-detail-panel").classList.add("hidden"));
+$("investigate-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) runInvestigation(currentFindingKey); });
+$("investigation-compare-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) compareInvestigation(currentFindingKey); });
 document.querySelectorAll(".subtab").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll(".subtab").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".subtab-panel").forEach(p => p.classList.add("hidden"));
