@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0e14">
-  <meta name="description" content="PatchPilot — verification-first AI debugging. Inspect fixes, assumptions, and evidence before trusting a patch.">
-  <title>PatchPilot — Proof before patches</title>
+  <meta name="description" content="PatchPilot — evidence-first software maintenance and repository intelligence.">
+  <title>PatchPilot — Evidence-first maintenance</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -13,15 +13,19 @@
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="PatchPilot home">
         <span class="brand-mark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7 7h12l6 6v12H7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m12 17 3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span><strong>patchpilot</strong><small>PROOF BEFORE PATCHES</small></span>
+        <span><strong>patchpilot</strong><small>EVIDENCE-FIRST MAINTENANCE</small></span>
       </a>
-      <div class="side-label">WORKSPACE</div>
-      <button class="nav-item active" id="new-analysis"><span>＋</span> New analysis <kbd>⌘ K</kbd></button>
+      <div class="side-label">PRODUCT</div>
+      <button class="nav-item active" data-view="dashboard-view"><span>▣</span> Dashboard</button>
+      <button class="nav-item" data-view="repositories-view"><span>◫</span> Repositories</button>
+      <button class="nav-item" data-view="workspace-view" id="nav-workspace"><span>⌕</span> Debug workspace</button>
+      <div class="side-label side-label-spaced">WORKSPACE</div>
+      <button class="nav-item" id="new-analysis"><span>＋</span> New analysis <kbd>⌘ K</kbd></button>
       <button class="nav-item" id="load-example"><span>◈</span> Load example</button>
       <div class="side-label side-label-spaced">TRUST STATUS</div>
       <div class="trust-card">
         <div class="trust-icon">✓</div>
-        <div><strong>Evidence over confidence</strong><p>Every proposal is marked unverified until you test it.</p></div>
+        <div><strong>Evidence over confidence</strong><p>Findings and patches are evidence-backed and never silently marked verified.</p></div>
       </div>
       <div class="sidebar-bottom">
         <button class="connection-card" id="open-settings">
@@ -29,81 +33,279 @@
           <span class="connection-copy"><strong id="connection-title">Demo mode</strong><small id="connection-subtitle">No API key needed</small></span>
           <span class="chevron">↗</span>
         </button>
-        <div class="sidebar-foot">BUILT FOR DEVELOPERS <span>·</span> v0.2</div>
+        <div class="auth-mini"><span id="auth-user-label" class="muted-text"></span><button class="text-button" id="logout-btn">Sign out</button></div>
+        <div class="sidebar-foot">BUILT FOR DEVELOPERS <span>·</span> v0.4.0</div>
       </div>
     </aside>
 
     <main class="main">
       <header class="topbar">
-        <div class="breadcrumbs"><span>Workspace</span><span class="crumb-slash">/</span><strong>Bug analysis</strong></div>
-        <div class="topbar-right"><span class="privacy" id="privacy-label"><span class="privacy-dot"></span> Demo stays local</span><button class="icon-button" id="top-settings" aria-label="Model connection settings">⚙</button></div>
+        <div class="breadcrumbs"><span id="crumb-root">PatchPilot</span><span class="crumb-slash">/</span><strong id="crumb-current">Dashboard</strong></div>
+        <div class="topbar-right"><span class="privacy" id="privacy-label"><span class="privacy-dot"></span> Local-first</span><button class="icon-button" id="top-settings" aria-label="Settings">⚙</button></div>
       </header>
+
       <div class="content">
-        <section class="hero">
-          <div class="eyebrow"><span class="eyebrow-line"></span> VERIFICATION-FIRST DEBUGGING</div>
-          <h1>Don't trust the patch.<br><span>Challenge it.</span></h1>
-          <p class="hero-sub">Investigate a bug, propose a fix, and see exactly what is — and isn't — verified.</p>
+        <!-- DASHBOARD -->
+        <section id="dashboard-view" class="view active-view">
+          <section class="hero compact-hero">
+            <div class="eyebrow"><span class="eyebrow-line"></span> REPOSITORY INTELLIGENCE</div>
+            <h1>Maintenance, <span>made visible.</span></h1>
+            <p class="hero-sub">Real scan data from connected local repositories. No fake statistics.</p>
+          </section>
+          <div class="stats-grid" id="dashboard-stats">
+            <div class="stat-card"><span class="stat-label">Repositories</span><strong id="stat-repos">0</strong></div>
+            <div class="stat-card"><span class="stat-label">Open findings</span><strong id="stat-open">0</strong></div>
+            <div class="stat-card"><span class="stat-label">Critical/High</span><strong id="stat-critical">0</strong></div>
+            <div class="stat-card"><span class="stat-label">Resolved</span><strong id="stat-resolved">0</strong></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2>Recent scans</h2></div><button class="secondary-button" id="refresh-dashboard">Refresh</button></div>
+            <div id="dashboard-loading" class="inline-loading">Loading dashboard…</div>
+            <div id="dashboard-error" class="inline-error hidden"></div>
+            <div id="dashboard-empty" class="empty-inline hidden">No scans yet. Add a repository and run a scan.</div>
+            <div class="table-wrap"><table class="data-table" id="recent-scans-table"><thead><tr><th>Repository</th><th>Status</th><th>Started</th><th>Completed</th><th>Findings</th></tr></thead><tbody id="recent-scans-body"></tbody></table></div>
+          </div>
         </section>
 
-        <section class="workspace-grid">
-          <div class="panel input-panel">
-            <div class="panel-head"><div><span class="step-number">01</span><h2>Describe the bug</h2></div><span class="small-pill">INPUT</span></div>
-            <label for="bug-description">BUG REPORT</label>
-            <textarea id="bug-description" rows="4" placeholder="What went wrong? Include expected vs. actual behavior…">The checkout total is wrong when a discount is applied to a cart with multiple items. The total should apply the discount to the subtotal and round only the final amount.</textarea>
-            <div class="field-row">
-              <label for="language">LANGUAGE</label>
-              <select id="language"><option value="python">Python</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="other">Other</option></select>
+        <!-- REPOSITORIES -->
+        <section id="repositories-view" class="view hidden">
+          <section class="hero compact-hero">
+            <div class="eyebrow"><span class="eyebrow-line"></span> REPOSITORIES</div>
+            <h1>Connect and <span>scan.</span></h1>
+            <p class="hero-sub">Add local repositories for read-only inventory and deterministic findings.</p>
+          </section>
+          <div class="panel">
+            <div class="panel-head"><div><h2>Add local repository</h2></div></div>
+            <form id="add-repo-form" class="repo-form">
+              <label for="repo-name">NAME</label><input id="repo-name" type="text" placeholder="my-project" maxlength="200">
+              <label for="repo-path">LOCAL PATH</label><input id="repo-path" type="text" placeholder="C:\path\to\repo" required maxlength="2000">
+              <div class="run-row"><div></div><button type="submit" class="primary-button" id="add-repo-btn">Add repository</button></div>
+              <p id="repo-form-message" class="settings-message" role="status"></p>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2>GitHub integration</h2><p class="muted-text">Connect GitHub (PAT or OAuth if configured). Tokens stored encrypted.</p></div><button class="secondary-button" id="refresh-github">Refresh</button></div>
+            <div id="github-status" class="settings-message">Not connected.</div>
+            <form id="github-pat-form" class="repo-form">
+              <label for="github-pat">PERSONAL ACCESS TOKEN (read-only recommended)</label>
+              <input id="github-pat" type="password" placeholder="ghp_..." autocomplete="off">
+              <div class="run-row"><div></div><div class="panel-actions"><button type="button" class="secondary-button" id="github-oauth-btn">Start OAuth</button><button type="submit" class="primary-button" id="github-connect-btn">Connect PAT</button><button type="button" class="secondary-button" id="github-disconnect-btn">Disconnect</button></div></div>
+              <p id="github-form-message" class="settings-message" role="status"></p>
+            </form>
+            <div class="run-row"><div></div><button type="button" class="secondary-button" id="github-sync-btn">Sync repositories</button></div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>GitHub repository</th><th>Default branch</th><th>Visibility</th><th>Sync</th><th>Selected</th></tr></thead><tbody id="github-repos-body"></tbody></table></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head"><div><h2>Repositories</h2></div><button class="secondary-button" id="refresh-repos">Refresh</button></div>
+            <div id="repos-loading" class="inline-loading">Loading repositories…</div>
+            <div id="repos-error" class="inline-error hidden"></div>
+            <div id="repos-empty" class="empty-inline hidden">No repositories connected yet.</div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Path</th><th>Last scan</th><th>Actions</th></tr></thead><tbody id="repos-body"></tbody></table></div>
+          </div>
+
+          <div class="panel hidden" id="repo-detail-panel">
+            <div class="panel-head"><div><h2 id="repo-detail-title">Repository</h2><p id="repo-detail-path" class="muted-text"></p></div>
+              <div class="panel-actions"><label class="inline-check"><input type="checkbox" id="scan-check-updates"> Check public registry updates</label><button class="primary-button" id="run-scan-btn">Run scan</button></div>
             </div>
-            <div class="editor-head"><span>RELEVANT SOURCE CODE</span><button id="reset-code" class="text-button">Reset sample</button></div>
-            <div class="code-editor"><div class="line-numbers" id="line-numbers">1<br>2<br>3<br>4<br>5</div><textarea id="source-code" spellcheck="false" aria-label="Source code">def calculate_total(prices, discount):
+            <div id="repo-detail-message" class="settings-message"></div>
+            <div class="detail-grid">
+              <div class="detail-card"><span class="stat-label">Open findings</span><strong id="repo-open-count">0</strong></div>
+              <div class="detail-card"><span class="stat-label">Critical</span><strong id="repo-critical-count">0</strong></div>
+              <div class="detail-card"><span class="stat-label">High</span><strong id="repo-high-count">0</strong></div>
+              <div class="detail-card"><span class="stat-label">Last scan</span><strong id="repo-last-scan">Never</strong></div>
+            </div>
+            <div class="filters-row">
+              <label class="inline-check"><input type="checkbox" id="scan-schedule-enabled"> Scheduled scans</label>
+              <label>Every <input id="scan-interval-hours" type="number" min="1" max="720" step="1" value="24" style="width:5em"> hours</label>
+              <button class="secondary-button" id="save-scan-schedule-btn">Save schedule</button>
+              <span id="scan-schedule-next" class="muted-text"></span>
+            </div>
+            <p id="scan-schedule-message" class="settings-message"></p>
+            <div class="filters-row">
+              <label>Notify at
+                <select id="policy-min-severity"><option value="">Any severity</option><option value="INFO">Info+</option><option value="LOW">Low+</option><option value="MEDIUM">Medium+</option><option value="HIGH">High+</option><option value="CRITICAL">Critical only</option></select>
+              </label>
+              <label class="inline-check"><input type="checkbox" id="policy-webhook-enabled"> Webhook</label>
+              <input id="policy-webhook-url" type="password" placeholder="Webhook URL (blank keeps saved)" autocomplete="off">
+              <button class="secondary-button" id="save-policy-btn">Save policy</button>
+            </div>
+            <p id="policy-message" class="settings-message"></p>
+
+            <div class="subtabs">
+              <button class="subtab active" data-subtab="findings-tab">Findings</button>
+              <button class="subtab" data-subtab="investigations-tab">Investigations</button>
+              <button class="subtab" data-subtab="inventory-tab">Dependency inventory</button>
+              <button class="subtab" data-subtab="history-tab">Scan history</button>
+            </div>
+
+            <div id="findings-tab" class="subtab-panel">
+              <div class="filters-row">
+                <input id="finding-search" type="search" placeholder="Search findings…" aria-label="Search findings">
+                <select id="finding-status-filter"><option value="">All statuses</option><option value="OPEN">Open</option><option value="RESOLVED">Resolved</option><option value="DISMISSED">Dismissed</option></select>
+                <select id="finding-severity-filter"><option value="">All severities</option><option value="CRITICAL">Critical</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="INFO">Info</option></select>
+                <button class="secondary-button" id="refresh-findings">Apply</button>
+              </div>
+              <div id="findings-loading" class="inline-loading hidden">Loading findings…</div>
+              <div id="findings-error" class="inline-error hidden"></div>
+              <div id="findings-empty" class="empty-inline hidden">No findings match the current filters.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Severity</th><th>Category</th><th>Component</th><th>Title</th><th>Status</th></tr></thead><tbody id="findings-body"></tbody></table></div>
+            </div>
+
+            <div id="investigations-tab" class="subtab-panel hidden">
+              <div id="investigations-loading" class="inline-loading hidden">Loading investigations…</div>
+              <div id="investigations-error" class="inline-error hidden"></div>
+              <div id="investigations-empty" class="empty-inline hidden">No investigations recorded for this repository yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Finding</th><th>Summary</th><th>Confidence</th><th>Created</th></tr></thead><tbody id="investigations-body"></tbody></table></div>
+            </div>
+
+            <div id="inventory-tab" class="subtab-panel hidden">
+              <div id="inventory-empty" class="empty-inline">Run a scan to see dependency inventory.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Ecosystem</th><th>Name</th><th>Version</th><th>Scope</th><th>Constraint</th><th>Lockfile</th></tr></thead><tbody id="inventory-body"></tbody></table></div>
+            </div>
+
+            <div id="history-tab" class="subtab-panel hidden">
+              <div id="history-empty" class="empty-inline">No scan history yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Scan</th><th>Status</th><th>Started</th><th>Completed</th><th>Files</th><th>Findings</th></tr></thead><tbody id="history-body"></tbody></table></div>
+              <h3>Health trends</h3>
+              <pre class="output-code"><code id="health-trends-detail"></code></pre>
+              <h3>Notifications</h3>
+              <pre class="output-code"><code id="notifications-detail"></code></pre>
+            </div>
+          </div>
+
+          <div class="panel hidden" id="finding-detail-panel">
+            <div class="panel-head"><div><h2 id="finding-detail-title">Finding</h2><p id="finding-detail-meta" class="muted-text"></p></div><button class="secondary-button" id="close-finding-detail">Close</button></div>
+            <div class="finding-detail-body">
+              <p id="finding-detail-description"></p>
+              <div class="detail-grid">
+                <div class="detail-card"><span class="stat-label">Severity</span><strong id="fd-severity">-</strong></div>
+                <div class="detail-card"><span class="stat-label">Confidence</span><strong id="fd-confidence">-</strong></div>
+                <div class="detail-card"><span class="stat-label">Status</span><strong id="fd-status">-</strong></div>
+                <div class="detail-card"><span class="stat-label">Verification</span><strong id="fd-verification">-</strong></div>
+              </div>
+              <h3>Evidence</h3>
+              <pre class="output-code"><code id="finding-detail-evidence"></code></pre>
+              <h3>Recommended action</h3>
+              <p id="finding-detail-action" class="analysis-text"></p>
+              <h3>Investigation</h3>
+              <div class="run-row"><div></div><button class="primary-button" id="investigate-btn">Run investigation</button></div>
+              <p id="investigation-message" class="settings-message"></p>
+              <div id="investigation-explanation" class="analysis-text"></div>
+              <div id="finding-investigations-loading" class="inline-loading hidden">Loading investigations…</div>
+              <div id="finding-investigations-error" class="inline-error hidden"></div>
+              <div id="finding-investigations-empty" class="empty-inline hidden">No investigations recorded for this finding yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Created</th><th>Finding</th><th>Confidence</th><th>Summary</th><th></th></tr></thead><tbody id="finding-investigations-body"></tbody></table></div>
+              <div class="run-row"><div></div><button class="secondary-button" id="investigation-compare-btn" disabled>Compare with previous investigation</button></div>
+              <div id="investigation-compare-result" class="analysis-text"></div>
+              <h3>Repair plan</h3>
+              <div class="run-row"><div></div><button class="primary-button" id="repair-plan-btn">Create repair plan</button></div>
+              <p id="repair-plan-message" class="settings-message">A deterministic plan derived from recorded evidence. Planning applies no changes and runs no verification.</p>
+              <div id="repair-plans-loading" class="inline-loading hidden">Loading repair plans…</div>
+              <div id="repair-plans-error" class="inline-error hidden"></div>
+              <div id="repair-plans-empty" class="empty-inline hidden">No repair plans recorded for this finding yet.</div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>Created</th><th>Strategy</th><th>Status</th><th>Actionable</th><th></th></tr></thead><tbody id="repair-plans-body"></tbody></table></div>
+              <pre class="output-code"><code id="repair-plan-detail"></code></pre>
+              <h3>Isolated verification</h3>
+              <p class="muted-text">Allowlisted checks run against a disposable copy (candidate patch applied only there). A pass means only that the recorded check passed in that recorded environment.</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="verify-baseline-btn" disabled>Run pytest (baseline)</button><button class="primary-button" id="verify-patched-btn" disabled>Run pytest (patched)</button></div>
+              <p id="verification-message" class="settings-message">Generate a candidate patch first, then run verification.</p>
+              <pre class="output-code"><code id="verification-detail"></code></pre>
+              <h3>Approval &amp; pull request</h3>
+              <p class="muted-text">Approval requires a PASSED patched-mode verification. Pull requests always require human approval and are never merged automatically.</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="approve-patch-btn" disabled>Approve patch</button><button class="secondary-button" id="pr-dry-btn" disabled>Create PR (dry-run)</button><button class="primary-button" id="pr-live-btn" disabled>Open pull request</button></div>
+              <p id="pull-request-message" class="settings-message">Approval and PR actions unlock after a candidate patch is generated.</p>
+              <h3>Pipeline status</h3>
+              <p id="pipeline-message" class="settings-message">Loading pipeline state…</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="pipeline-refresh-btn">Refresh pipeline</button></div>
+              <pre class="output-code"><code id="pipeline-detail"></code></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- DEBUG WORKSPACE (existing) -->
+        <section id="workspace-view" class="view hidden">
+          <section class="hero">
+            <div class="eyebrow"><span class="eyebrow-line"></span> VERIFICATION-FIRST DEBUGGING</div>
+            <h1>Don't trust the patch.<br><span>Challenge it.</span></h1>
+            <p class="hero-sub">Investigate a bug, propose a fix, and see exactly what is — and isn't — verified.</p>
+          </section>
+
+          <section class="workspace-grid">
+            <div class="panel input-panel">
+              <div class="panel-head"><div><span class="step-number">01</span><h2>Describe the bug</h2></div><span class="small-pill">INPUT</span></div>
+              <label for="bug-description">BUG REPORT</label>
+              <textarea id="bug-description" rows="4" placeholder="What went wrong? Include expected vs. actual behavior…">The checkout total is wrong when a discount is applied to a cart with multiple items. The total should apply the discount to the subtotal and round only the final amount.</textarea>
+              <div class="field-row">
+                <label for="language">LANGUAGE</label>
+                <select id="language"><option value="python">Python</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="other">Other</option></select>
+              </div>
+              <div class="editor-head"><span>RELEVANT SOURCE CODE</span><button id="reset-code" class="text-button">Reset sample</button></div>
+              <div class="code-editor"><div class="line-numbers" id="line-numbers">1<br>2<br>3<br>4<br>5</div><textarea id="source-code" spellcheck="false" aria-label="Source code">def calculate_total(prices, discount):
     total = 0
     for price in prices:
         total += round(price * (1 - discount), 2)
     return total</textarea></div>
-            <div class="input-foot"><span id="source-privacy-note"><span class="mini-dot"></span> Source stays in this browser for Demo mode</span><span id="char-count">0 chars</span></div>
-            <div class="run-row"><div class="mode-select"><span class="mode-dot"></span><select id="mode" aria-label="Analysis mode"><option value="demo">Demo mode · no API</option><option value="live">Live Nemotron · Nebius</option></select></div><button id="analyze" class="primary-button"><span class="button-icon">✳</span> Analyze bug <span class="button-arrow">↗</span></button></div>
-            <div class="demo-note" id="mode-note">Demo output is illustrative. It does not call an AI model or execute tests.</div><label class="challenge-toggle" for="challenge-pass"><input id="challenge-pass" type="checkbox" checked> Run a second, skeptical model review in Live mode <span>adds a second model call</span></label>
-          </div>
+              <div class="input-foot"><span id="source-privacy-note"><span class="mini-dot"></span> Source stays in this browser for Demo mode</span><span id="char-count">0 chars</span></div>
+              <div class="run-row"><div class="mode-select"><span class="mode-dot"></span><select id="mode" aria-label="Analysis mode"><option value="demo">Demo mode · no API</option><option value="live">Live model · API</option></select></div><button id="analyze" class="primary-button"><span class="button-icon">✳</span> Analyze bug <span class="button-arrow">↗</span></button></div>
+              <div class="demo-note" id="mode-note">Demo output is illustrative. It does not call an AI model or execute tests.</div><label class="challenge-toggle" for="challenge-pass"><input id="challenge-pass" type="checkbox" checked> Run a second, skeptical model review in Live mode <span>adds a second model call</span></label>
+            </div>
 
-          <div class="panel results-panel">
-            <div class="panel-head"><div><span class="step-number">02</span><h2>Evidence report</h2></div><span id="result-state" class="state-pill neutral"><span class="state-dot"></span> AWAITING INPUT</span></div>
-            <div id="empty-state" class="empty-state">
-              <div class="empty-graphic"><div class="graphic-ring ring-one"></div><div class="graphic-ring ring-two"></div><div class="graphic-core">✓</div><span class="graphic-spark spark-one">✳</span><span class="graphic-spark spark-two">·</span></div>
-              <h3>Your evidence starts here.</h3>
-              <p>Run an analysis to get a root-cause hypothesis, proposed patch, and regression-test suggestion.</p>
-              <button id="try-example" class="secondary-button">Try the checkout example <span>→</span></button>
+            <div class="panel results-panel">
+              <div class="panel-head"><div><span class="step-number">02</span><h2>Evidence report</h2></div><span id="result-state" class="state-pill neutral"><span class="state-dot"></span> AWAITING INPUT</span></div>
+              <div id="empty-state" class="empty-state">
+                <div class="empty-graphic"><div class="graphic-ring ring-one"></div><div class="graphic-ring ring-two"></div><div class="graphic-core">✓</div><span class="graphic-spark spark-one">✳</span><span class="graphic-spark spark-two">·</span></div>
+                <h3>Your evidence starts here.</h3>
+                <p>Run an analysis to get a root-cause hypothesis, proposed patch, and regression-test suggestion.</p>
+                <button id="try-example" class="secondary-button">Try the checkout example <span>→</span></button>
+              </div>
+              <div id="loading-state" class="loading-state hidden"><div class="loader"></div><h3>Investigating the bug<span class="loading-ellipsis">…</span></h3><p id="loading-caption">Preparing the analysis request</p><div class="loading-steps"><span class="active">Understand</span><i></i><span>Propose</span><i></i><span>Report</span></div></div>
+              <div id="report" class="report hidden">
+                <div class="report-meta"><span id="model-badge" class="model-badge">DEMO MODE</span><span id="elapsed">—</span><button class="text-button" id="export-report">Export JSON ↓</button></div>
+                <section class="report-section"><div class="section-title"><span class="section-icon">⌕</span><h3>Root-cause hypothesis</h3></div><p id="analysis-text" class="analysis-text"></p></section>
+                <section class="report-section"><div class="section-title"><span class="section-icon patch-icon">±</span><h3>Proposed patch</h3><button class="text-button push-right" id="copy-patch">Copy diff</button></div><pre class="output-code"><code id="patch-text"></code></pre></section>
+                <section class="report-section"><div class="section-title"><span class="section-icon guard-icon">⌁</span><h3>Patch preflight</h3><span id="patch-review-status" class="guard-status">CHECKING</span></div><p id="patch-review-summary" class="analysis-text"></p><ul id="patch-review-findings" class="risk-list"></ul><p class="guard-limit">Heuristic checks only — not a security audit, execution, or proof of correctness.</p></section>
+                <section class="report-section challenge-card"><div class="section-title"><span class="section-icon challenge-icon">⚑</span><h3>Adversarial review</h3><span id="challenge-verdict" class="guard-status">NOT ASSESSED</span></div><p id="challenge-rationale" class="analysis-text"></p><ul id="challenge-findings" class="risk-list"></ul><div class="challenge-missing"><strong>Additional tests to consider</strong><ul id="challenge-tests" class="risk-list"></ul></div></section>
+                <section class="report-section"><div class="section-title"><span class="section-icon test-icon">⌘</span><h3>Regression test proposal</h3><button class="text-button push-right" id="copy-test">Copy test</button></div><pre class="output-code test-code"><code id="test-text"></code></pre></section>
+                <section class="verification-card"><div class="verification-heading"><span class="verification-symbol">!</span><div><strong>Verification status</strong><small>Evidence, not assumptions</small></div><span class="not-run">NOT RUN</span></div><p>No source code was executed and no tests were run by PatchPilot. Review the proposal and validate it in a safe test environment.</p></section>
+                <section class="report-section" id="risks-section"><div class="section-title"><span class="section-icon risk-icon">△</span><h3>Assumptions &amp; risks</h3></div><ul id="risks-list" class="risk-list"></ul></section>
+                <section class="report-section provenance-section"><div class="section-title"><span class="section-icon">⌗</span><h3>Run fingerprints</h3></div><p id="provenance-text" class="analysis-text">Hashes appear after an analysis.</p></section>
+                <div class="report-actions"><button id="new-run" class="secondary-button">← Edit bug report</button><span>Review before applying any patch.</span></div>
+              </div>
             </div>
-            <div id="loading-state" class="loading-state hidden"><div class="loader"></div><h3>Investigating the bug<span class="loading-ellipsis">…</span></h3><p id="loading-caption">Preparing the analysis request</p><div class="loading-steps"><span class="active">Understand</span><i></i><span>Propose</span><i></i><span>Report</span></div></div>
-            <div id="report" class="report hidden">
-              <div class="report-meta"><span id="model-badge" class="model-badge">DEMO MODE</span><span id="elapsed">—</span><button class="text-button" id="export-report">Export JSON ↓</button></div>
-              <section class="report-section"><div class="section-title"><span class="section-icon">⌕</span><h3>Root-cause hypothesis</h3></div><p id="analysis-text" class="analysis-text"></p></section>
-              <section class="report-section"><div class="section-title"><span class="section-icon patch-icon">±</span><h3>Proposed patch</h3><button class="text-button push-right" id="copy-patch">Copy diff</button></div><pre class="output-code"><code id="patch-text"></code></pre></section>
-              <section class="report-section"><div class="section-title"><span class="section-icon guard-icon">⌁</span><h3>Patch preflight</h3><span id="patch-review-status" class="guard-status">CHECKING</span></div><p id="patch-review-summary" class="analysis-text"></p><ul id="patch-review-findings" class="risk-list"></ul><p class="guard-limit">Heuristic checks only — not a security audit, execution, or proof of correctness.</p></section>
-              <section class="report-section challenge-card"><div class="section-title"><span class="section-icon challenge-icon">⚑</span><h3>Adversarial review</h3><span id="challenge-verdict" class="guard-status">NOT ASSESSED</span></div><p id="challenge-rationale" class="analysis-text"></p><ul id="challenge-findings" class="risk-list"></ul><div class="challenge-missing"><strong>Additional tests to consider</strong><ul id="challenge-tests" class="risk-list"></ul></div></section>
-              <section class="report-section"><div class="section-title"><span class="section-icon test-icon">⌘</span><h3>Regression test proposal</h3><button class="text-button push-right" id="copy-test">Copy test</button></div><pre class="output-code test-code"><code id="test-text"></code></pre></section>
-              <section class="verification-card"><div class="verification-heading"><span class="verification-symbol">!</span><div><strong>Verification status</strong><small>Evidence, not assumptions</small></div><span class="not-run">NOT RUN</span></div><p>No source code was executed and no tests were run by PatchPilot. Review the proposal and validate it in a safe test environment.</p></section>
-              <section class="report-section" id="risks-section"><div class="section-title"><span class="section-icon risk-icon">△</span><h3>Assumptions &amp; risks</h3></div><ul id="risks-list" class="risk-list"></ul></section>
-              <section class="report-section provenance-section"><div class="section-title"><span class="section-icon">⌗</span><h3>Run fingerprints</h3></div><p id="provenance-text" class="analysis-text">Hashes appear after an analysis.</p></section>
-              <div class="report-actions"><button id="new-run" class="secondary-button">← Edit bug report</button><span>Review before applying any patch.</span></div>
-            </div>
-          </div>
+          </section>
         </section>
-        <footer class="page-footer"><span>PATCHPILOT <span class="footer-dot">·</span> VERIFICATION-FIRST AI</span><span>Model output can be wrong. Always validate.</span></footer>
+
+        <footer class="page-footer"><span>PATCHPILOT <span class="footer-dot">·</span> EVIDENCE-FIRST MAINTENANCE</span><span>Model output can be wrong. Always validate.</span></footer>
       </div>
     </main>
   </div>
 
   <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal">
-      <div class="modal-head"><div><span class="eyebrow">MODEL CONNECTION</span><h2 id="settings-title">Connect Nebius</h2></div><button class="icon-button" id="close-settings" aria-label="Close settings">×</button></div>
-      <p class="modal-intro">Configure live NVIDIA Nemotron inference through Nebius Token Factory. Your key is held in server memory only and is cleared when the server restarts.</p>
+      <div class="modal-head"><div><span class="eyebrow">AI PROVIDER</span><h2 id="settings-title">Connect a model</h2></div><button class="icon-button" id="close-settings" aria-label="Close settings">×</button></div>
+      <p class="modal-intro">Connect any OpenAI-compatible model API, including a hosted provider or a local model server. Credentials are held in server memory only and cleared when the server restarts.</p>
       <form id="settings-form">
-        <label for="api-key">NEBIUS API KEY</label><input id="api-key" type="password" autocomplete="off" placeholder="Paste key here" />
-        <label for="base-url">API BASE URL</label><input id="base-url" type="url" value="https://api.tokenfactory.nebius.com/v1" required />
-        <label for="model-id">MODEL ID <span class="muted-inline">Suggested ID — confirm availability</span></label><input id="model-id" type="text" placeholder="nvidia/Nemotron-3_5-Lightning" required />
-        <div class="modal-warning"><span>ⓘ</span><p>No key is needed for demo mode. Live mode requires valid account access, credits/billing, and an available NVIDIA open-source model. Do not share or commit your key.</p></div>
+        <label for="api-key">API KEY <span class="muted-inline">Optional for local providers</span></label><input id="api-key" type="password" autocomplete="off" placeholder="Paste key here" />
+        <label for="base-url">API BASE URL</label><input id="base-url" type="url" placeholder="https://your-provider.example/v1 or http://localhost:11434/v1" required />
+        <label for="model-id">MODEL ID</label><input id="model-id" type="text" placeholder="your-model-id" required />
+        <div class="modal-warning"><span>ⓘ</span><p>Live mode sends your bug report and source code to the configured provider. Use a provider you trust. For local model servers, use their local API endpoint. Never commit credentials.</p></div>
         <div class="modal-actions"><button type="button" id="clear-settings" class="secondary-button">Clear connection</button><button type="button" id="test-connection" class="secondary-button">Test live call</button><button type="submit" id="save-settings" class="primary-button">Save connection <span>→</span></button></div>
         <p id="settings-message" class="settings-message" role="status"></p>
+      </form>
+    </div>
+  </div>
+  <div class="modal-backdrop hidden" id="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="modal">
+      <div class="modal-head"><div><span class="eyebrow">ACCOUNT</span><h2 id="auth-title">Sign in to PatchPilot</h2></div></div>
+      <p class="modal-intro">Authentication is required for repository intelligence. The first registered user becomes admin on this local instance.</p>
+      <form id="auth-form">
+        <label for="auth-mode">ACTION</label>
+        <select id="auth-mode"><option value="login">Sign in</option><option value="register">Create account</option></select>
+        <label for="auth-email">EMAIL</label><input id="auth-email" type="email" autocomplete="username" required>
+        <label for="auth-password">PASSWORD</label><input id="auth-password" type="password" autocomplete="current-password" minlength="8" required>
+        <div class="modal-actions"><button type="submit" class="primary-button">Continue</button></div>
+        <p id="auth-message" class="settings-message" role="status"></p>
       </form>
     </div>
   </div>
