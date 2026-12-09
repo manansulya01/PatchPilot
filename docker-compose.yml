@@ -1,0 +1,28 @@
+services:
+  patchpilot:
+    build: .
+    image: patchpilot:latest
+    container_name: patchpilot
+    restart: unless-stopped
+    ports:
+      - "${PATCHPILOT_PORT:-8000}:8000"
+    environment:
+      PATCHPILOT_ENV: "${PATCHPILOT_ENV:-production}"
+      PATCHPILOT_DB_PATH: /app/data/patchpilot.db
+      PATCHPILOT_ALLOW_REGISTRATION: "${PATCHPILOT_ALLOW_REGISTRATION:-false}"
+      PATCHPILOT_ALLOW_RUNTIME_CONFIG: "${PATCHPILOT_ALLOW_RUNTIME_CONFIG:-false}"
+      PATCHPILOT_ALLOW_LIVE_INFERENCE: "${PATCHPILOT_ALLOW_LIVE_INFERENCE:-false}"
+      PATCHPILOT_VERIFICATION_BACKEND: "${PATCHPILOT_VERIFICATION_BACKEND:-auto}"
+    volumes:
+      - patchpilot-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  patchpilot-data:

@@ -5,7 +5,17 @@ services:
     plan: free
     healthCheckPath: /api/health
     envVars:
+      - key: PATCHPILOT_ENV
+        value: "production"
       - key: PATCHPILOT_ALLOW_RUNTIME_CONFIG
         value: "false"
       - key: PATCHPILOT_ALLOW_LIVE_INFERENCE
         value: "false"
+      - key: PATCHPILOT_ALLOW_REGISTRATION
+        value: "false"
+      - key: PATCHPILOT_VERIFICATION_BACKEND
+        value: "auto"
+      - key: PATCHPILOT_TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: PATCHPILOT_GITHUB_WEBHOOK_SECRET
+        sync: false

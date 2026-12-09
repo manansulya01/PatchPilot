@@ -120,7 +120,7 @@ Demo mode does not call a model and uses deterministic illustrative output. It i
 
 ## Deployment
 
-A Docker-based Render blueprint is included in `render.yaml`. It intentionally starts in demo-only mode. Before enabling live model requests on a public deployment, add authentication, per-user rate limits, request-size limits, abuse/cost controls, and secure secret management.
+The Dockerfile runs as a non-root user with a `/api/ready` healthcheck, and `docker-compose.yml` provides a production-shaped local deployment with a persistent data volume. A Docker-based Render blueprint is included in `render.yaml` and intentionally starts in demo-only mode. See `docs/DEPLOYMENT.md` for container, compose, Render, secret-management, and verification-backend guidance. Before enabling live model requests on a public deployment, add per-user rate limits, request-size limits, abuse/cost controls, and secure secret management.
 
 ## API
 
@@ -138,7 +138,7 @@ A Docker-based Render blueprint is included in `render.yaml`. It intentionally s
 
 ## Safety principles
 
-Untrusted repository code must never execute inside the FastAPI web process or on its host. A future test runner must use disposable, resource-limited isolation, least privilege, restricted network access, timeouts, bounded logs, and no production secrets. Model-generated shell commands must not be executed directly. Repository changes should be delivered as reviewable pull requests and require human approval.
+Untrusted repository code is never executed inside the FastAPI web process by verification: checks run only from a fixed allowlist, in a disposable copy (Docker container when available, explicitly-labelled local-copy backend only for trusted dev use), with timeouts, bounded logs, and no production secrets in the child environment. Model-generated shell commands are never executed directly. Repository changes are delivered as reviewable pull requests and require human approval; PatchPilot never merges automatically. See `docs/VERIFICATION.md`.
 
 ## Technology
 

@@ -330,3 +330,17 @@
 - Test results: batches green.
 - Known limitations: metrics require a user token (scrape via authenticated endpoint); readiness reveals migration revision only; container user must match image/copy permissions.
 - Next step: M15 deployment packaging (Dockerfile/compose + config docs), then M16 final validation and release report.
+
+## 2026-12-09 - Milestone 15 deployment packaging
+
+- Date: 2026-12-09
+- Milestone: Milestone 15 (deployment packaging)
+- Implemented features:
+  - Hardened Dockerfile: non-root `patchpilot` user, runtime-file-only COPY (no tests/data/secrets), `/api/ready` HEALTHCHECK, data dir ownership.
+  - `docker-compose.yml`: persistent data volume, production-safe env defaults, no-new-privileges, healthcheck.
+  - Expanded `.env.example` (all PATCHPILOT_* groups, no secrets), hardened `.dockerignore`, Render blueprint env/secret prompts.
+  - `docs/DEPLOYMENT.md` (docker/compose/Render, secrets, verification-backend-in-container tradeoff, backups) + README deployment/safety refresh.
+- Tests executed: YAML parse (compose/render/dependabot OK); `docker build -t patchpilot:m15 .` exit 0; container smoke: GET /api/ready 200 ready with migrations at head 0011_notifications, POST /api/auth/register 201.
+- Test results: image 365MB builds and serves; smoke container removed after checks.
+- Known limitations: Docker verification backend inside the app container would require host Docker socket access (deliberately not wired); local-copy backend is trusted-dev only.
+- Next step: M16 final validation (full suite in batches, PG migration check, docker verification smoke if image available) + release delivery report.
