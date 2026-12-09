@@ -31,3 +31,7 @@ def test_investigation_created_for_finding(tmp_path):
     r = c.get(f"/api/repositories/{repo_id}/investigations?finding_key={key}", headers=headers)
     assert r.status_code == 200
     assert r.json()["total"] >= 1
+    r = c.get(f"/api/repositories/{repo_id}/investigations/compare?finding_key={key}", headers=headers)
+    assert r.status_code == 200
+    assert "current" in r.json()
+    assert "has_comparison" in r.json()

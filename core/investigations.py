@@ -108,3 +108,34 @@ def _inv_dict(r: Investigation) -> dict[str, Any]:
         "hypotheses": r.hypotheses_json or [], "recommendations": r.recommendations_json or [], "unknowns": r.unknowns_json or [],
         "confidence": r.confidence, "created_at": _dt(r.created_at), "metadata": r.metadata_json or {},
     }
+
+
+def compare_investigations(repository_id: str, finding_key: str, limit: int = 2, db_path: str | Path | None = None) -> dict[str, Any]:
+    rows = list_investigations(repository_id, finding_key=finding_key, limit=limit, offset=0, db_path=db_path)["items"]
+    current = rows[0] if rows else None
+    previous = rows[1] if len(rows) > 1 else None
+    if not current:
+        return {"has_comparison": False, "current": None, "previous": None, "summary": "No investigations recorded for this finding."}
+    if not previous:
+        return {"has_comparison": False, "current": current, "previous": None, "summary": "Only one investigation recorded; comparison needs at least two."}
+    def _sig(inv: dict[str, Any]) -> tuple:
+        return (
+            len(inv.get("facts") or []),
+            len(inv.get("evidence") or []),
+            len(inv.get("hypotheses") or []),
+            len(inv.get("recommendations") or []),
+            len(inv.get("unknowns") or []),
+            inv.get("confidence"),
+            inv.get("summary"),
+        )
+    s_cur, s_prev = _sig(current), _sig(previous)
+    changed = s_cur != s_prev
+    summary = "Investigation evidence set changed between previous and current run." if changed else "Investigation evidence set unchanged between previous and current run."
+    return {
+        "has_comparison": True,
+        "current": current,
+        "previous": previous,
+        "changed": changed,
+        "summary": summary,
+        "diff": {"facts_before": len(previous.get("facts") or []), "facts_after": len(current.get("facts") or []), "evidence_before": len(previous.get("evidence") or []), "evidence_after": len(current.get("evidence") or []), "hypotheses_before": len(previous.get("hypotheses") or []), "hypotheses_after": len(current.get("hypotheses") or [])},
+    }

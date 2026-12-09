@@ -43,7 +43,7 @@ from core.github_store import (
     verify_github_webhook_signature,
 )
 from core.github_workspace import materialize_repo
-from core.investigations import create_investigation, get_investigation, list_investigations
+from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -855,6 +855,15 @@ def investigations_list(repo_id: str, finding_key: str | None = None, limit: int
     if not repo:
         raise HTTPException(404, "Repository not found.")
     return list_investigations(repo_id, finding_key=finding_key, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/investigations/compare", tags=["investigations"])
+def investigations_compare(repo_id: str, finding_key: str, limit: int = Query(default=2, ge=1, le=200), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    data = compare_investigations(repo_id, finding_key, limit=limit)
+    return data
 
 
 @app.get("/api/repositories/{repo_id}/investigations/{investigation_id}", tags=["investigations"])
