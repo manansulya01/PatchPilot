@@ -231,3 +231,17 @@
 - Known limitations: planning only - no candidate patch generation (M8), no execution (M9), no PR automation (M10).
 - Next step: M8 candidate patch generation/validation/rollback.
 
+
+## 2026-12-09 - Milestone 8 candidate patch generation
+
+- Date: 2026-12-09
+- Milestone: Milestone 8 (candidate patch generation/validation/rollback)
+- Implemented features:
+  - `candidate_patches` table/migration `0007_candidate_patches` (patch text + SHA-256, changed files, base commit, validation evidence).
+  - Deterministic manifest-bump generation (`core/patches.py`): requirements lines, package.json (prefix-preserving), quoted pyproject-style pins; exact installed-version match required, path-traversal and size guards.
+  - Validation: patch-guard heuristic preflight + `git apply --check` in a temporary copy; status GENERATED vs VALIDATION_FAILED. Source tree is never modified during generation.
+  - Rollback endpoint discards the candidate patch record (source_modified=false by construction); non-actionable plans -> 409, no matching pin -> 422.
+- Tests executed: python -m compileall -q app.py core tests; node --check static/app.js; python -m pytest -q (full, via subprocess capture).
+- Test results: 129 passed, 1 skipped, 5 warnings.
+- Known limitations: dependency manifest bumps only; no test execution (M9), no PR automation (M10), lockfile regeneration not performed.
+- Next step: M9 isolated verification runner.

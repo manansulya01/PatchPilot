@@ -461,9 +461,10 @@ async function loadFindingRepairPlans(findingKey) {
       <td><span class="badge">${escapeHtml(plan.strategy || "—")}</span></td>
       <td>${escapeHtml(plan.status || "—")}</td>
       <td>${plan.actionable ? "yes" : "no"}</td>
-      <td><button class="text-button" data-repair-plan-view="${escapeHtml(plan.id)}">View</button></td>
+      <td><button class="text-button" data-repair-plan-view="${escapeHtml(plan.id)}">View</button> <button class="text-button" data-repair-plan-patch="${escapeHtml(plan.id)}">Generate patch</button></td>
     </tr>`).join("");
     body.querySelectorAll("[data-repair-plan-view]").forEach(btn => btn.addEventListener("click", () => showRepairPlan(btn.dataset.repairPlanView)));
+    body.querySelectorAll("[data-repair-plan-patch]").forEach(btn => btn.addEventListener("click", () => generateCandidatePatch(btn.dataset.repairPlanPatch)));
   } catch (e) {
     if (loading) loading.classList.add("hidden");
     if (error) { error.textContent = e.message; error.classList.remove("hidden"); }
@@ -475,6 +476,16 @@ async function showRepairPlan(planId) {
     const plan = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/repair-plans/${encodeURIComponent(planId)}`);
     $("repair-plan-detail").textContent = JSON.stringify(plan, null, 2);
   } catch (e) { toast(e.message, true); }
+}
+
+async function generateCandidatePatch(planId) {
+  const msg = $("repair-plan-message");
+  msg.textContent = "Generating candidate patch (read-only; source tree is not modified)…"; msg.classList.remove("error");
+  try {
+    const patch = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/repair-plans/${encodeURIComponent(planId)}/candidate-patches`, {method:"POST"});
+    msg.textContent = `Candidate patch ${patch.id} generated (${patch.status}, sha256 ${patch.patch_sha256}). Verification is NOT RUN.`;
+    $("repair-plan-detail").textContent = JSON.stringify(patch, null, 2);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
 }
 
 async function createRepairPlan(findingKey) {

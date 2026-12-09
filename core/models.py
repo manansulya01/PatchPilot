@@ -270,3 +270,29 @@ class RepairPlan(Base):
     confidence: Mapped[str] = mapped_column(String(16), default="MEDIUM")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class CandidatePatch(Base):
+    __tablename__ = "candidate_patches"
+    __table_args__ = (Index("idx_candidate_patches_repo_finding", "repository_id", "finding_key"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    repair_plan_id: Mapped[str] = mapped_column(ForeignKey("repair_plans.id", ondelete="CASCADE"), index=True)
+    finding_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    investigation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="GENERATED", index=True)
+    component: Mapped[str] = mapped_column(String(255), default="")
+    installed_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    target_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    patch_text: Mapped[str] = mapped_column(Text, default="")
+    patch_sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    changed_files_json: Mapped[list] = mapped_column(JSON, default=list)
+    base_commit_sha: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    validation_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    discard_reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

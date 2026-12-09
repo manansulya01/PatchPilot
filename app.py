@@ -47,6 +47,7 @@ from core.github_store import (
 from core.github_workspace import materialize_repo
 from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
 from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
+from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -1014,6 +1015,59 @@ def repair_plan_get(repo_id: str, plan_id: str, user: dict = Depends(get_current
     if not plan:
         raise HTTPException(404, "Repair plan not found.")
     return plan
+
+
+# --- Candidate patches (Milestone 8) ---
+
+
+class CandidatePatchRollbackRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/api/repositories/{repo_id}/repair-plans/{plan_id}/candidate-patches", status_code=201, tags=["candidate-patches"])
+def candidate_patch_create(repo_id: str, plan_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        patch = generate_candidate_patch(repo_id, plan_id, user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except CandidatePatchError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    record_audit_event("candidate_patch.generated", "candidate_patch", patch["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "repair_plan_id": plan_id, "status": patch["status"], "patch_sha256": patch["patch_sha256"], "changed_files": patch["changed_files"]})
+    return patch
+
+
+@app.get("/api/repositories/{repo_id}/candidate-patches", tags=["candidate-patches"])
+def candidate_patches_list(repo_id: str, finding_key: str | None = None, repair_plan_id: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_candidate_patches(repo_id, finding_key=finding_key, repair_plan_id=repair_plan_id, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/candidate-patches/{patch_id}", tags=["candidate-patches"])
+def candidate_patch_get(repo_id: str, patch_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    patch = get_candidate_patch(repo_id, patch_id)
+    if not patch:
+        raise HTTPException(404, "Candidate patch not found.")
+    return patch
+
+
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/rollback", tags=["candidate-patches"])
+def candidate_patch_rollback(repo_id: str, patch_id: str, req: CandidatePatchRollbackRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    result = discard_candidate_patch(repo_id, patch_id, reason=(req.reason if req else None), user_id=user["id"])
+    if not result:
+        raise HTTPException(404, "Candidate patch not found.")
+    record_audit_event("candidate_patch.rolled_back", "candidate_patch", patch_id, actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "reason": result.get("discard_reason") or ""})
+    return result
 
 
 # --- GitHub integration (Milestone 5) ---
