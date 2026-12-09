@@ -22,6 +22,7 @@ from core.config import get_settings, reset_settings_cache
 from core.db import init_db
 from core.scan_service import run_repository_scan
 from core.scan_worker import get_scan_worker, start_scan_worker, stop_scan_worker
+from core.webhook_worker import start_webhook_worker, stop_webhook_worker
 from core.github_api import GitHubAPIError, GitHubClient, build_github_oauth_url, exchange_github_oauth_code, generate_github_app_jwt, get_installation_access_token, list_installation_repos
 from core.github_store import (
     claim_webhook_delivery,
@@ -35,6 +36,7 @@ from core.github_store import (
     list_connections,
     list_repo_links,
     mark_webhook_delivery,
+    process_webhook_delivery,
     record_webhook_delivery,
     recover_stale_webhook_deliveries,
     set_repo_link_selected,
@@ -177,12 +179,21 @@ def _startup() -> None:
                 start_scan_worker()
             except Exception:
                 pass
+    if os.getenv("PATCHPILOT_DISABLE_WEBHOOK_WORKER", "false").lower() not in {"1", "true", "yes"}:
+        try:
+            start_webhook_worker()
+        except Exception:
+            pass
 
 
 @app.on_event("shutdown")
 def _shutdown() -> None:
     try:
         stop_scan_worker()
+    except Exception:
+        pass
+    try:
+        stop_webhook_worker()
     except Exception:
         pass
 
@@ -1226,43 +1237,12 @@ async def github_webhook(request: Request):
         mark_webhook_delivery(rec["id"], "failed", "invalid signature")
         record_audit_event("github.webhook.invalid_signature", "webhook", delivery_id, detail={"event": event})
         raise HTTPException(401, "Invalid webhook signature.")
-    if not claim_webhook_delivery(rec["id"]):
-        mark_webhook_delivery(rec["id"], "received")
+    result = process_webhook_delivery(rec["id"], delivery_id, event, True, payload)
+    if result.get("status") == "processed":
         return {"ok": True, "event": event, "delivery_id": delivery_id}
-    try:
-        if event == "push":
-            repo = (payload.get("repository") or {})
-            full_name = repo.get("full_name")
-            after = payload.get("after")
-            # find repo links by full name
-            from core.db import db_session
-            from core.models import GitHubRepoLink
-            from sqlalchemy import select as _select
-            with db_session() as session:
-                links = session.scalars(_select(GitHubRepoLink).where(GitHubRepoLink.full_name == full_name, GitHubRepoLink.selected == True)).all()  # noqa: E712
-                for link in links:
-                    link.last_commit_sha = after
-                    link.metadata_json = {**(link.metadata_json or {}), "last_push_event": delivery_id}
-                    # trigger scan if local repository is linked
-                    if link.local_repository_id:
-                        from core.store import create_scan
-                        scan = create_scan(link.local_repository_id, requested_by_user_id=link.user_id, params={"trigger": "github_push", "commit": after})
-                        record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=link.user_id, detail={"repository_id": link.local_repository_id, "trigger": "github_push", "commit": after})
-                        try:
-                            get_scan_worker().wake()
-                        except Exception:
-                            pass
-        mark_webhook_delivery(rec["id"], "processed")
-    except Exception as exc:
-        attempt = rec.get("attempt_count") or 1
-        max_attempts = 5
-        from datetime import datetime, timedelta, timezone
-        if attempt >= max_attempts:
-            mark_webhook_delivery(rec["id"], "dead_letter", str(exc)[:500])
-            record_audit_event("github.webhook.process_dead_letter", "webhook", delivery_id, detail={"event": event, "attempt": attempt, "error": str(exc)[:200]})
-            raise HTTPException(500, f"Webhook processing failed; moved to dead letter: {event}") from None
-        next_attempt = datetime.now(timezone.utc) + timedelta(seconds=min(3600, (2 ** min(attempt - 1, 6)) * (0.5 + (attempt % 2))))
-        mark_webhook_delivery(rec["id"], "failed_retry", str(exc)[:500], next_attempt_at=next_attempt, increment_attempt=True)
-        record_audit_event("github.webhook.process_failed", "webhook", delivery_id, detail={"event": event, "attempt": attempt, "status": "failed_retry", "error": str(exc)[:200]})
+    if result.get("status") == "failed_retry":
         raise HTTPException(500, f"Webhook processing failed; retry scheduled: {event}") from None
-    return {"ok": True, "event": event, "delivery_id": delivery_id}
+    if result.get("status") == "dead_letter":
+        raise HTTPException(500, f"Webhook processing failed; moved to dead letter: {event}") from None
+    mark_webhook_delivery(rec["id"], "received")
+    return {"ok": True, "event": event, "delivery_id": delivery_id, "status": "not_claimed"}

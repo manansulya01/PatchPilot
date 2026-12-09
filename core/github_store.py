@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .config import get_settings
 from .crypto import decrypt_secret, encrypt_secret
 from .db import db_session
 from .models import GitHubConnection, GitHubRepoLink, OAuthState, WebhookDelivery
+from .store import create_scan, record_audit_event
+from .scan_worker import get_scan_worker
 
 
 def _now() -> datetime:
@@ -310,3 +312,93 @@ def recover_stale_webhook_deliveries(stale_minutes: int = 15, max_attempts: int 
             rec.locked_at = None
             n += 1
     return n
+
+
+def claim_due_webhook_deliveries(limit: int = 10, db_path: str | Path | None = None) -> list[dict[str, Any]]:
+    """Claim webhook deliveries that are due for processing (received or failed_retry with no future next_attempt_at)."""
+    with db_session(db_path) as session:
+        rows = session.scalars(
+            select(WebhookDelivery)
+            .where(WebhookDelivery.status.in_(["received", "failed_retry"]))
+            .order_by(WebhookDelivery.received_at.asc())
+            .limit(max(1, int(limit)))
+        ).all()
+        claimed: list[dict[str, Any]] = []
+        for rec in rows:
+            next_attempt = _as_utc(rec.next_attempt_at)
+            if next_attempt and next_attempt > _now():
+                continue
+            if not claim_webhook_delivery(rec.id, db_path=db_path):
+                continue
+            payload_json = rec.payload_json
+            payload: dict[str, Any] = {"raw": True}
+            if payload_json:
+                try:
+                    parsed = json.loads(payload_json)
+                    if isinstance(parsed, dict):
+                        payload = parsed
+                except Exception:
+                    payload = {"raw": True}
+            claimed.append({
+                "id": rec.id,
+                "delivery_id": rec.delivery_id,
+                "event": rec.event,
+                "signature_valid": bool(rec.signature_valid),
+                "payload": payload,
+            })
+    return claimed
+
+
+def process_webhook_delivery(
+    delivery_db_id: str,
+    delivery_id: str,
+    event: str,
+    signature_valid: bool,
+    payload: dict[str, Any],
+    *,
+    actor_user_id: str | None = None,
+    db_path: str | Path | None = None,
+    allow_claim: bool = True,
+) -> dict[str, Any]:
+    """Claim a webhook delivery, process it, and finalize its durable state.
+
+    Returns {"status": ...} with one of: processed, failed_retry, dead_letter, not_claimed.
+    When allow_claim is False the caller is responsible for having claimed the delivery.
+    """
+    claimed = True
+    if allow_claim:
+        claimed = claim_webhook_delivery(delivery_db_id, db_path=db_path)
+        if not claimed:
+            return {"status": "not_claimed", "delivery_id": delivery_id}
+    try:
+        if event == "push":
+            repo = payload.get("repository") or {}
+            full_name = repo.get("full_name")
+            after = payload.get("after")
+            with db_session(db_path) as session:
+                links = session.scalars(select(GitHubRepoLink).where(GitHubRepoLink.full_name == full_name, GitHubRepoLink.selected == True)).all()  # noqa: E712
+                for link in links:
+                    link.last_commit_sha = after
+                    link.metadata_json = {**(link.metadata_json or {}), "last_push_event": delivery_id}
+                    if link.local_repository_id:
+                        scan = create_scan(link.local_repository_id, requested_by_user_id=link.user_id, params={"trigger": "github_push", "commit": after})
+                        record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=link.user_id, detail={"repository_id": link.local_repository_id, "trigger": "github_push", "commit": after})
+                        try:
+                            get_scan_worker().wake()
+                        except Exception:
+                            pass
+        mark_webhook_delivery(delivery_db_id, "processed", db_path=db_path)
+        return {"status": "processed", "delivery_id": delivery_id}
+    except Exception as exc:
+        with db_session(db_path) as session:
+            rec = session.get(WebhookDelivery, delivery_db_id)
+            attempt = int((rec.attempt_count or 1)) if rec else 1
+        max_attempts = 5
+        if attempt >= max_attempts:
+            mark_webhook_delivery(delivery_db_id, "dead_letter", str(exc)[:500], db_path=db_path)
+            record_audit_event("github.webhook.process_dead_letter", "webhook", delivery_id, detail={"event": event, "attempt": attempt, "error": str(exc)[:200]})
+            return {"status": "dead_letter", "delivery_id": delivery_id, "error": str(exc)[:500]}
+        next_attempt = _now() + timedelta(seconds=min(3600, (2 ** min(attempt - 1, 6)) * (0.5 + (attempt % 2))))
+        mark_webhook_delivery(delivery_db_id, "failed_retry", str(exc)[:500], db_path=db_path, next_attempt_at=next_attempt, increment_attempt=True)
+        record_audit_event("github.webhook.process_failed", "webhook", delivery_id, detail={"event": event, "attempt": attempt, "status": "failed_retry", "error": str(exc)[:200]})
+        return {"status": "failed_retry", "delivery_id": delivery_id, "error": str(exc)[:500], "next_attempt_at": next_attempt}

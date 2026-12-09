@@ -17,6 +17,7 @@ def _isolate_patchpilot_db(tmp_path, monkeypatch):
     monkeypatch.setenv("PATCHPILOT_SCAN_STALE_MINUTES", "30")
     monkeypatch.setenv("PATCHPILOT_SCAN_INLINE", "true")
     monkeypatch.setenv("PATCHPILOT_DISABLE_SCAN_WORKER", "true")
+    monkeypatch.setenv("PATCHPILOT_DISABLE_WEBHOOK_WORKER", "true")
     try:
         import core.config as cfg
         cfg.reset_settings_cache()

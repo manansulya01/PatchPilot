@@ -39,6 +39,7 @@ class Settings:
     audit_retention_days: int
     scan_job_poll_seconds: float
     scan_job_stale_minutes: int
+    webhook_job_poll_seconds: float
     bootstrap_admin_email: str | None
     bootstrap_admin_password: str | None
     allow_registration: bool
@@ -73,6 +74,7 @@ def load_settings() -> Settings:
         audit_retention_days=_env_int("PATCHPILOT_AUDIT_RETENTION_DAYS", 90, minimum=1, maximum=3650),
         scan_job_poll_seconds=float(os.getenv("PATCHPILOT_SCAN_POLL_SECONDS", "2")),
         scan_job_stale_minutes=_env_int("PATCHPILOT_SCAN_STALE_MINUTES", 30, minimum=1, maximum=24 * 60),
+        webhook_job_poll_seconds=float(os.getenv("PATCHPILOT_WEBHOOK_POLL_SECONDS", "2")),
         bootstrap_admin_email=os.getenv("PATCHPILOT_BOOTSTRAP_ADMIN_EMAIL"),
         bootstrap_admin_password=os.getenv("PATCHPILOT_BOOTSTRAP_ADMIN_PASSWORD"),
         allow_registration=_env_bool("PATCHPILOT_ALLOW_REGISTRATION", True),

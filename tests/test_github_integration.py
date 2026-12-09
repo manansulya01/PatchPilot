@@ -161,3 +161,25 @@ def test_webhook_retry_claim_and_stale_recovery():
         row = session.get(WebhookDelivery, rec2["id"])
         assert row.status == "dead_letter"
         assert row.attempt_count == 5
+
+
+def test_webhook_worker_processes_due_retry_and_skips_future():
+    from datetime import datetime, timedelta, timezone
+    from core.github_store import mark_webhook_delivery, record_webhook_delivery
+    from core.db import db_session
+    from core.models import WebhookDelivery
+    from core.webhook_worker import get_webhook_worker
+
+    future = record_webhook_delivery("github", "d-worker-future", "ping", True, {})
+    mark_webhook_delivery(future["id"], "failed_retry", "pending", next_attempt_at=datetime.now(timezone.utc) + timedelta(minutes=5), increment_attempt=True)
+    assert get_webhook_worker().run_once() is False
+    with db_session() as session:
+        row = session.get(WebhookDelivery, future["id"])
+        assert row.status == "failed_retry"
+
+    due = record_webhook_delivery("github", "d-worker-due", "ping", True, {})
+    mark_webhook_delivery(due["id"], "failed_retry", "pending", next_attempt_at=datetime.now(timezone.utc) - timedelta(seconds=5), increment_attempt=True)
+    assert get_webhook_worker().run_once() is True
+    with db_session() as session:
+        row = session.get(WebhookDelivery, due["id"])
+        assert row.status == "processed"
