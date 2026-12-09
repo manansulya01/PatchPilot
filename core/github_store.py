@@ -20,6 +20,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _new_id(prefix: str) -> str:
     import uuid
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
@@ -241,17 +249,64 @@ def record_webhook_delivery(source: str, delivery_id: str, event: str, signature
         existing = session.scalar(select(WebhookDelivery).where(WebhookDelivery.source == source, WebhookDelivery.delivery_id == delivery_id))
         if existing:
             return {"id": existing.id, "duplicate": True, "status": existing.status}
-        rec = WebhookDelivery(id=_new_id("whd"), source=source, delivery_id=delivery_id, event=event, signature_valid=signature_valid, payload_json=payload, received_at=now, status="received", attempt_count=1)
+        rec = WebhookDelivery(id=_new_id("whd"), source=source, delivery_id=delivery_id, event=event, signature_valid=signature_valid, payload_json=payload, received_at=now, status="received", attempt_count=0, next_attempt_at=now)
         session.add(rec)
         session.flush()
         return {"id": rec.id, "duplicate": False, "status": rec.status}
 
 
-def mark_webhook_delivery(delivery_db_id: str, status: str, error: str | None = None, db_path: str | Path | None = None) -> None:
+def mark_webhook_delivery(delivery_db_id: str, status: str, error: str | None = None, db_path: str | Path | None = None, *, next_attempt_at: datetime | None = None, increment_attempt: bool = False) -> None:
     with db_session(db_path) as session:
         rec = session.get(WebhookDelivery, delivery_db_id)
         if not rec:
             return
         rec.status = status
         rec.error = error
-        rec.processed_at = _now()
+        if increment_attempt:
+            rec.attempt_count = (rec.attempt_count or 0) + 1
+        rec.next_attempt_at = next_attempt_at
+        if status in {"processed", "dead_letter", "ignored", "failed"}:
+            rec.processed_at = _now()
+            rec.locked_at = None
+        elif status == "processing":
+            rec.locked_at = _now()
+        else:
+            rec.locked_at = None
+
+
+def claim_webhook_delivery(delivery_db_id: str, db_path: str | Path | None = None) -> bool:
+    now = _now()
+    with db_session(db_path) as session:
+        rec = session.get(WebhookDelivery, delivery_db_id)
+        if not rec:
+            return False
+        if rec.status not in {"received", "failed_retry"}:
+            return False
+        if rec.next_attempt_at and _as_utc(rec.next_attempt_at) and _as_utc(rec.next_attempt_at) > _now():
+            return False
+        rec.status = "processing"
+        rec.locked_at = now
+        rec.attempt_count = (rec.attempt_count or 0) + 1
+        return True
+
+
+def recover_stale_webhook_deliveries(stale_minutes: int = 15, max_attempts: int = 5, db_path: str | Path | None = None) -> int:
+    now = _now()
+    cutoff = now - timedelta(minutes=stale_minutes)
+    n = 0
+    with db_session(db_path) as session:
+        rows = session.scalars(select(WebhookDelivery).where(WebhookDelivery.status == "processing")).all()
+        for rec in rows:
+            if rec.locked_at and _as_utc(rec.locked_at) and _as_utc(rec.locked_at) > cutoff:
+                continue
+            if (rec.attempt_count or 0) >= max_attempts:
+                rec.status = "dead_letter"
+                rec.error = (rec.error or "") + " stale processing; max attempts reached"
+                rec.processed_at = now
+            else:
+                rec.status = "failed_retry"
+                rec.next_attempt_at = now
+                rec.error = (rec.error or "") + " stale processing recovered"
+            rec.locked_at = None
+            n += 1
+    return n

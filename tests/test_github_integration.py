@@ -136,3 +136,28 @@ def test_github_materialize_local_git_repo(tmp_path, monkeypatch):
     # repo can be scanned
     r2 = c.post(f"/api/repositories/{data['repository']['id']}/scans", json={"check_updates": False}, headers=headers)
     assert r2.status_code == 202
+
+
+def test_webhook_retry_claim_and_stale_recovery():
+    from datetime import datetime, timedelta, timezone
+    from core.github_store import claim_webhook_delivery, recover_stale_webhook_deliveries, record_webhook_delivery, mark_webhook_delivery
+    from core.db import db_session
+    from core.models import WebhookDelivery
+    # claim future-backed delivery should not process
+    now = datetime.now(timezone.utc)
+    rec = record_webhook_delivery("github", "d-future", "ping", True, {})
+    mark_webhook_delivery(rec["id"], "failed_retry", "pending", next_attempt_at=now + timedelta(minutes=5), increment_attempt=True)
+    assert claim_webhook_delivery(rec["id"]) is False
+    # stale processing -> dead letter when attempts exhausted
+    rec2 = record_webhook_delivery("github", "d-stale", "ping", True, {})
+    mark_webhook_delivery(rec2["id"], "processing", None)
+    with db_session() as session:
+        row = session.get(WebhookDelivery, rec2["id"])
+        row.attempt_count = 5
+        row.locked_at = datetime.now(timezone.utc) - timedelta(hours=2)
+    n = recover_stale_webhook_deliveries(stale_minutes=60, max_attempts=5)
+    assert n >= 1
+    with db_session() as session:
+        row = session.get(WebhookDelivery, rec2["id"])
+        assert row.status == "dead_letter"
+        assert row.attempt_count == 5
