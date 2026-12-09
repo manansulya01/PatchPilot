@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from openai import OpenAI
 from pydantic import BaseModel, Field, SecretStr
@@ -53,6 +53,7 @@ from core.pull_requests import PullRequestGateError, create_pull_request, get_pu
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
 from core.pipeline import get_finding_pipeline
+from core.observability import readiness, render_user_metrics
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -144,6 +145,8 @@ async def _security_and_request_id(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
     response.headers.setdefault("X-Request-ID", request.state.request_id)
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
 
 
@@ -252,6 +255,14 @@ def index():
 @app.get("/api/health", tags=["system"])
 def health():
     return {"status": "ok", "service": "PatchPilot", "timestamp": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/api/ready", tags=["system"])
+def ready():
+    data = readiness()
+    if data["status"] != "ready":
+        raise HTTPException(503, {"message": "Service is not ready.", "details": data})
+    return data
 
 
 @app.get("/api/config", tags=["system"])
@@ -615,6 +626,13 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(403, "Admin access required.")
     return user
+
+
+@app.get("/api/metrics", tags=["system"])
+def metrics(user: dict = Depends(get_current_user)):
+    return PlainTextResponse(render_user_metrics(user["id"]), media_type="text/plain; version=0.0.4; charset=utf-8")
+
+
 
 
 @app.post("/api/auth/register", status_code=201, tags=["auth"])

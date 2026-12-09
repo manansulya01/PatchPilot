@@ -315,3 +315,18 @@
 - Test results: 6 passed in touched batches.
 - Known limitations: notification stage is repository-scoped (no finding FK in schema); discarded-patch stage derives from latest patch only.
 - Next step: M14 hardening/observability sweep; M15 deployment packaging; M16 final validation + release report.
+
+## 2026-12-09 - Milestone 14 hardening and observability sweep
+
+- Date: 2026-12-09
+- Milestone: Milestone 14 (hardening/observability)
+- Implemented features:
+  - `GET /api/ready`: database + Alembic migration-head readiness checks (503 with typed details when not ready); `/api/health` unchanged.
+  - `GET /api/metrics` (authenticated, owner-scoped Prometheus text): repositories, open findings, queued/running/failed scans, verification pass/fail, open PRs, pending notifications.
+  - HSTS header on HTTPS requests (existing M4 security headers/request-id middleware retained and verified).
+  - Docker verification container user configurable via `PATCHPILOT_VERIFICATION_CONTAINER_USER` (recorded in run environment).
+  - Dependabot config for pip + GitHub Actions.
+- Tests executed: compileall; node --check (unchanged JS in this slice); pytest test_observability+test_app (21 passed), test_verification (7 passed).
+- Test results: batches green.
+- Known limitations: metrics require a user token (scrape via authenticated endpoint); readiness reveals migration revision only; container user must match image/copy permissions.
+- Next step: M15 deployment packaging (Dockerfile/compose + config docs), then M16 final validation and release report.

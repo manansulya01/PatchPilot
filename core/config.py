@@ -71,6 +71,7 @@ class Settings:
     github_api_timeout_seconds: float = 20.0
     verification_timeout_seconds: int = 120
     verification_image: str = "python:3.12-slim"
+    verification_container_user: str = ""
     token_encryption_key: str | None = None
 
 
@@ -109,6 +110,7 @@ def load_settings() -> Settings:
         github_api_timeout_seconds=_env_float("PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS", 20.0, minimum=1.0, maximum=120.0),
         verification_timeout_seconds=_env_int("PATCHPILOT_VERIFICATION_TIMEOUT_SECONDS", 120, minimum=1, maximum=600),
         verification_image=os.getenv("PATCHPILOT_VERIFICATION_IMAGE", "python:3.12-slim").strip() or "python:3.12-slim",
+        verification_container_user=os.getenv("PATCHPILOT_VERIFICATION_CONTAINER_USER", "").strip(),
         token_encryption_key=os.getenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY"),
     )
 

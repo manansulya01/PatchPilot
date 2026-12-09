@@ -87,8 +87,8 @@ def _scrubbed_env(home: Path) -> dict[str, str]:
     return env
 
 
-def _docker_command(name: str, copy_dir: Path, argv: list[str], image: str) -> list[str]:
-    return [
+def _docker_command(name: str, copy_dir: Path, argv: list[str], image: str, user: str | None = None) -> list[str]:
+    cmd = [
         "docker", "run", "--rm",
         "--name", name,
         "--network", "none",
@@ -103,9 +103,11 @@ def _docker_command(name: str, copy_dir: Path, argv: list[str], image: str) -> l
         "-w", "/work",
         "-e", "PYTHONNOUSERSITE=1",
         "-e", "GIT_TERMINAL_PROMPT=0",
-        image,
-        *argv,
     ]
+    if user:
+        cmd += ["--user", user]
+    cmd += [image, *argv]
+    return cmd
 
 
 def _check_copy_limits(src: Path) -> str | None:
@@ -296,10 +298,10 @@ def _execute(
         if runner == "docker":
             image = settings.verification_image
             container_name = "patchpilot-verify-" + re.sub(r"[^a-zA-Z0-9-]", "-", run_id.lower())[:48]
-            command = _docker_command(container_name, work, list(check["docker"]), image)
+            command = _docker_command(container_name, work, list(check["docker"]), image, user=settings.verification_container_user or None)
             runner_kind = "docker_container"
             isolation = "docker_container"
-            environment = {"docker_image": image, "container_name": container_name, "network": "none"}
+            environment = {"docker_image": image, "container_name": container_name, "network": "none", "container_user": settings.verification_container_user or "image_default"}
         else:
             command = list(check["local"])
             runner_kind = "local_copy_subprocess"

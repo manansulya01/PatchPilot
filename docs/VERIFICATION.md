@@ -47,10 +47,10 @@ recorded apply validation failed are refused (`BLOCKED`).
 
 ## Known limitations
 
-- Docker backend runs as the image's default user inside an ephemeral,
-  network-less container; a dedicated non-root container user and sandbox
-  escape review are still required before enabling untrusted public
-  repositories.
+- Docker backend runs as the image's default user unless
+  `PATCHPILOT_VERIFICATION_CONTAINER_USER` is set (e.g. `65534:65534`), inside
+  an ephemeral, network-less container; a sandbox escape review is still
+  required before enabling untrusted public repositories.
 - No dependency installation inside verification environments (the Docker
   image must ship the tooling; the local backend uses the server venv).
 - Runs are synchronous in the API for this foundation milestone; queued
