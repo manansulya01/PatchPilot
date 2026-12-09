@@ -302,6 +302,10 @@ async function openFinding(findingKey) {
     currentPatchId = null;
     $("verify-patched-btn").disabled = true;
     $("verify-baseline-btn").disabled = true;
+    $("approve-patch-btn").disabled = true;
+    $("pr-dry-btn").disabled = true;
+    $("pr-live-btn").disabled = true;
+    $("pull-request-message").textContent = "Approval and PR actions unlock after a candidate patch is generated.";
     $("verification-message").textContent = "Generate a candidate patch first, then run verification.";
     $("verification-detail").textContent = "";
     $("repair-plan-message").textContent = "A deterministic plan derived from recorded evidence. Planning applies no changes and runs no verification.";
@@ -492,6 +496,9 @@ async function generateCandidatePatch(planId) {
     currentPatchId = patch.id;
     $("verify-patched-btn").disabled = false;
     $("verify-baseline-btn").disabled = false;
+    $("approve-patch-btn").disabled = false;
+    $("pr-dry-btn").disabled = false;
+    $("pr-live-btn").disabled = false;
     msg.textContent = `Candidate patch ${patch.id} generated (${patch.status}, sha256 ${patch.patch_sha256}). Verification is NOT RUN.`;
     $("repair-plan-detail").textContent = JSON.stringify(patch, null, 2);
   } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
@@ -505,6 +512,28 @@ async function runVerification(mode) {
     const run = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/candidate-patches/${encodeURIComponent(currentPatchId)}/verifications`, {method:"POST", body: JSON.stringify({check_name:"pytest", mode})});
     msg.textContent = `Verification ${run.id}: ${run.status} (runner ${run.runner_kind}, exit ${run.exit_code ?? "n/a"}).`;
     $("verification-detail").textContent = JSON.stringify(run, null, 2);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function approvePatch() {
+  if (!currentRepoId || !currentPatchId) return;
+  const msg = $("pull-request-message");
+  msg.textContent = "Recording approval…"; msg.classList.remove("error");
+  try {
+    const approval = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/candidate-patches/${encodeURIComponent(currentPatchId)}/approvals`, {method:"POST", body: JSON.stringify({decision:"APPROVED", note:"Approved from PatchPilot UI after reviewing recorded verification."})});
+    msg.textContent = `Approval ${approval.id} recorded against verification ${approval.verification_run_id}.`;
+    $("verification-detail").textContent = JSON.stringify(approval, null, 2);
+  } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
+}
+
+async function createPullRequest(dryRun) {
+  if (!currentRepoId || !currentPatchId) return;
+  const msg = $("pull-request-message");
+  msg.textContent = dryRun ? "Planning pull request (no GitHub changes)…" : "Creating pull request on GitHub…"; msg.classList.remove("error");
+  try {
+    const record = await api(`/api/repositories/${encodeURIComponent(currentRepoId)}/candidate-patches/${encodeURIComponent(currentPatchId)}/pull-requests`, {method:"POST", body: JSON.stringify({dry_run: dryRun})});
+    msg.textContent = dryRun ? `Dry-run planned: ${record.head_branch} -> ${record.base_branch} (${record.status}).` : `Pull request opened: ${record.pr_url || record.head_branch}`;
+    $("verification-detail").textContent = JSON.stringify(record, null, 2);
   } catch (e) { msg.textContent = e.message; msg.classList.add("error"); }
 }
 
@@ -735,6 +764,9 @@ $("investigation-compare-btn").addEventListener("click", () => { if (currentRepo
 $("repair-plan-btn").addEventListener("click", () => { if (currentRepoId && currentFindingKey) createRepairPlan(currentFindingKey); });
 $("verify-patched-btn").addEventListener("click", () => runVerification("patched"));
 $("verify-baseline-btn").addEventListener("click", () => runVerification("baseline"));
+$("approve-patch-btn").addEventListener("click", approvePatch);
+$("pr-dry-btn").addEventListener("click", () => createPullRequest(true));
+$("pr-live-btn").addEventListener("click", () => createPullRequest(false));
 document.querySelectorAll(".subtab").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll(".subtab").forEach(b => b.classList.remove("active"));
   document.querySelectorAll(".subtab-panel").forEach(p => p.classList.add("hidden"));

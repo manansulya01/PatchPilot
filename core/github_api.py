@@ -134,12 +134,13 @@ def _api_timeout() -> float:
 
 
 class GitHubClient:
-    def __init__(self, token: str | None = None, base_url: str | None = None, transport: httpx.BaseTransport | None = None, timeout: float | None = None):
+    def __init__(self, token: str | None = None, base_url: str | None = None, transport: httpx.BaseTransport | None = None, timeout: float | None = None, repo_full_name: str | None = None):
         settings = get_settings()
         self.base_url = (base_url or settings.github_api_base).rstrip("/")
         self.token = token
         self.transport = transport
         self.timeout = float(timeout) if timeout is not None else _api_timeout()
+        self.repo_full_name = repo_full_name
 
     def _headers(self) -> dict[str, str]:
         h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "PatchPilot"}
@@ -179,6 +180,50 @@ class GitHubClient:
 
     def get_repo(self, full_name: str) -> dict[str, Any]:
         return self._request("GET", f"/repos/{full_name}")
+
+    def _repo_prefix(self) -> str:
+        if not self.repo_full_name:
+            raise ValueError("GitHub repository full name is not configured on this client.")
+        return f"/repos/{self.repo_full_name}"
+
+    def get_repository(self) -> dict[str, Any]:
+        return self._request("GET", self._repo_prefix())
+
+    def get_branch_sha(self, branch: str) -> str | None:
+        data = self._request("GET", f"{self._repo_prefix()}/git/ref/heads/{branch}")
+        if isinstance(data, dict):
+            obj = data.get("object") or {}
+            sha = obj.get("sha")
+            return str(sha) if sha else None
+        return None
+
+    def get_commit_tree_sha(self, commit_sha: str) -> str | None:
+        data = self._request("GET", f"{self._repo_prefix()}/git/commits/{commit_sha}")
+        if isinstance(data, dict):
+            tree = data.get("tree") or {}
+            sha = tree.get("sha")
+            return str(sha) if sha else None
+        return None
+
+    def create_blob(self, content: str) -> str:
+        data = self._request("POST", f"{self._repo_prefix()}/git/blobs", json={"content": content, "encoding": "utf-8"})
+        return str((data or {}).get("sha") or "")
+
+    def create_tree(self, base_tree_sha: str, entries: list[dict[str, Any]]) -> str:
+        data = self._request("POST", f"{self._repo_prefix()}/git/trees", json={"base_tree": base_tree_sha, "tree": entries})
+        return str((data or {}).get("sha") or "")
+
+    def create_commit(self, message: str, tree_sha: str, parents: list[str]) -> str:
+        data = self._request("POST", f"{self._repo_prefix()}/git/commits", json={"message": message, "tree": tree_sha, "parents": parents})
+        return str((data or {}).get("sha") or "")
+
+    def create_ref(self, ref: str, sha: str) -> dict[str, Any]:
+        data = self._request("POST", f"{self._repo_prefix()}/git/refs", json={"ref": ref, "sha": sha})
+        return data if isinstance(data, dict) else {}
+
+    def create_pull(self, title: str, body: str, head: str, base: str) -> dict[str, Any]:
+        data = self._request("POST", f"{self._repo_prefix()}/pulls", json={"title": title, "body": body, "head": head, "base": base})
+        return data if isinstance(data, dict) else {}
 
 
 def build_github_oauth_url(state: str) -> str:

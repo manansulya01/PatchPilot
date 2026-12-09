@@ -260,3 +260,18 @@
 - Test results: 136 passed, 1 skipped, 5 warnings (all test files accounted for across batches).
 - Known limitations: synchronous runs; docker image must ship pytest; no dependency installation in verification env; dedicated non-root container user + sandbox escape review pending before untrusted repos.
 - Next step: M10 PR automation (human approval gate -> GitHub PR creation via API).
+
+## 2026-12-09 - Milestone 10 approval-gated PR automation
+
+- Date: 2026-12-09
+- Milestone: Milestone 10 (PR automation)
+- Implemented features:
+  - `approvals` + `pull_requests` tables/migration `0009_approvals_pull_requests`.
+  - Human approval gate: APPROVED requires a PASSED patched-mode verification (snapshotted run id); latest decision wins; discards/rejections block PR creation.
+  - PR creation via GitHub Git Data API (blob/tree/commit/ref/pull) in a disposable patched copy; dry-run PLANNED records make zero GitHub calls; GitHub errors persist FAILED records and map to 429/504/502.
+  - GitHubClient repo-scoped methods + connection-token-by-id/link lookup helpers; evidence-first PR body (finding, plan, patch SHA, verification runs, risks, no auto-merge).
+  - API + UI approve/dry-run/open-PR actions in finding detail.
+- Tests executed: compileall; node --check; pytest batches (new test_pull_requests 5 passed incl. gate, dry-run no-call, live fake-client call order/content, rejection blocks, rate-limit FAILED persistence; candidate/repair/investigation/github/migration batches green).
+- Test results: batches green (8 passed + 6 + 9 + 15 passed, 1 skipped PG; full accounting with prior batches = 141 passed, 1 skipped expected in CI).
+- Known limitations: live PR creation not validated against real GitHub (mocked client); branch reuse collisions surface as FAILED records; no auto-merge by design.
+- Next step: define/implement M11 continuous maintenance (scheduled scans, regression monitoring) per ROADMAP Phase 5, then release hardening.

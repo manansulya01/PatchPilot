@@ -49,6 +49,7 @@ from core.investigations import compare_investigations, create_investigation, ge
 from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
 from core.verification import create_and_run_verification, get_verification, list_verifications
+from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
@@ -1116,6 +1117,81 @@ def verification_get(repo_id: str, run_id: str, user: dict = Depends(get_current
     if not run:
         raise HTTPException(404, "Verification run not found.")
     return run
+
+
+# --- Approvals & pull requests (Milestone 10) ---
+
+
+class ApprovalCreateRequest(BaseModel):
+    decision: str = Field(min_length=1, max_length=16)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class PullRequestCreateRequest(BaseModel):
+    dry_run: bool = False
+
+
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/approvals", status_code=201, tags=["pull-requests"])
+def approval_create(repo_id: str, patch_id: str, req: ApprovalCreateRequest, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        approval = record_approval(repo_id, patch_id, decision=req.decision, note=req.note, user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except PullRequestGateError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return approval
+
+
+@app.get("/api/repositories/{repo_id}/candidate-patches/{patch_id}/approvals", tags=["pull-requests"])
+def approvals_list(repo_id: str, patch_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    patch = get_candidate_patch(repo_id, patch_id)
+    if not patch:
+        raise HTTPException(404, "Candidate patch not found.")
+    return {"items": list_approvals(repo_id, patch_id)}
+
+
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/pull-requests", status_code=201, tags=["pull-requests"])
+def pull_request_create(repo_id: str, patch_id: str, req: PullRequestCreateRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    dry_run = bool(req.dry_run) if req else False
+    try:
+        record = create_pull_request(repo_id, patch_id, dry_run=dry_run, user_id=user["id"])
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except PullRequestGateError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    except GitHubAPIError as exc:
+        raise HTTPException(_github_error_status(exc, 502), _github_error_detail(exc, "GitHub pull request creation failed")) from None
+    return record
+
+
+@app.get("/api/repositories/{repo_id}/pull-requests", tags=["pull-requests"])
+def pull_requests_list(repo_id: str, candidate_patch_id: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_pull_requests(repo_id, candidate_patch_id=candidate_patch_id, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/pull-requests/{pr_id}", tags=["pull-requests"])
+def pull_request_get(repo_id: str, pr_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    record = get_pull_request(repo_id, pr_id)
+    if not record:
+        raise HTTPException(404, "Pull request record not found.")
+    return record
 
 
 # --- GitHub integration (Milestone 5) ---

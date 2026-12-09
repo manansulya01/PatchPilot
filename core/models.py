@@ -328,3 +328,45 @@ class VerificationRun(Base):
     triggered_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (Index("idx_approvals_repo_patch", "repository_id", "candidate_patch_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    candidate_patch_id: Mapped[str] = mapped_column(ForeignKey("candidate_patches.id", ondelete="CASCADE"), index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    decision: Mapped[str] = mapped_column(String(16), index=True)  # APPROVED|REJECTED
+    note: Mapped[str] = mapped_column(Text, default="")
+    verification_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    decided_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class PullRequest(Base):
+    __tablename__ = "pull_requests"
+    __table_args__ = (Index("idx_pull_requests_repo_patch", "repository_id", "candidate_patch_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    candidate_patch_id: Mapped[str] = mapped_column(ForeignKey("candidate_patches.id", ondelete="CASCADE"), index=True)
+    repair_plan_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    status: Mapped[str] = mapped_column(String(32), default="PLANNED", index=True)  # PLANNED|OPEN|FAILED
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=False)
+    provider_repo_full_name: Mapped[str] = mapped_column(String(512), default="")
+    base_branch: Mapped[str] = mapped_column(String(255), default="")
+    head_branch: Mapped[str] = mapped_column(String(255), default="")
+    pr_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    pr_url: Mapped[str] = mapped_column(Text, default="")
+    pr_title: Mapped[str] = mapped_column(Text, default="")
+    pr_body: Mapped[str] = mapped_column(Text, default="")
+    patch_sha256: Mapped[str] = mapped_column(String(64), default="")
+    approval_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    error_detail: Mapped[str] = mapped_column(Text, default="")
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

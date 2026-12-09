@@ -191,6 +191,10 @@
               <div class="run-row"><div></div><button class="secondary-button" id="verify-baseline-btn" disabled>Run pytest (baseline)</button><button class="primary-button" id="verify-patched-btn" disabled>Run pytest (patched)</button></div>
               <p id="verification-message" class="settings-message">Generate a candidate patch first, then run verification.</p>
               <pre class="output-code"><code id="verification-detail"></code></pre>
+              <h3>Approval &amp; pull request</h3>
+              <p class="muted-text">Approval requires a PASSED patched-mode verification. Pull requests always require human approval and are never merged automatically.</p>
+              <div class="run-row"><div></div><button class="secondary-button" id="approve-patch-btn" disabled>Approve patch</button><button class="secondary-button" id="pr-dry-btn" disabled>Create PR (dry-run)</button><button class="primary-button" id="pr-live-btn" disabled>Open pull request</button></div>
+              <p id="pull-request-message" class="settings-message">Approval and PR actions unlock after a candidate patch is generated.</p>
             </div>
           </div>
         </section>

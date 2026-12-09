@@ -146,6 +146,26 @@ def get_connection_token(user_id: str, provider: str = "github_app", db_path: st
         return decrypt_secret(rec.access_token_encrypted)
 
 
+def get_connection_token_by_id(connection_id: str, db_path: str | Path | None = None) -> str | None:
+    with db_session(db_path) as session:
+        rec = session.get(GitHubConnection, connection_id)
+        if not rec or rec.status != "active" or not rec.access_token_encrypted:
+            return None
+        if rec.token_expires_at and _as_utc(rec.token_expires_at) and _as_utc(rec.token_expires_at) <= _now():
+            return None
+        return decrypt_secret(rec.access_token_encrypted)
+
+
+def find_link_for_local_repository(repository_id: str, user_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    with db_session(db_path) as session:
+        rec = session.scalar(
+            select(GitHubRepoLink)
+            .where(GitHubRepoLink.local_repository_id == repository_id, GitHubRepoLink.user_id == user_id)
+            .order_by(GitHubRepoLink.updated_at.desc())
+        )
+        return _repo_dict(rec) if rec else None
+
+
 def _connection_dict(r: GitHubConnection) -> dict[str, Any]:
     return {
         "id": r.id, "user_id": r.user_id, "provider": r.provider,
