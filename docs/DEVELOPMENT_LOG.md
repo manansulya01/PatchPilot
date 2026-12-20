@@ -425,3 +425,15 @@
 - Test results: green; symlink OS-level creation unavailable without privilege on this host (never faked).
 - Known limitations: MED-4 process-global model config deferred with rationale; per-process rate limits; lockfile regen deferred; live GitHub/paid-AI pending credentials/authorization.
 - Next step: Phase F/G/H operations + UX polish docs (SCALABILITY/OPERATIONS), final full-suite + PG/Docker re-validation, release report update.
+
+## 2026-12-20 - Production-readiness Milestone P2 operations/topologies
+
+- Date: 2026-12-20
+- Milestone: Phase F/I operations, scalability, and worker topology (toward production-grade 0.5.x)
+- Implemented features:
+  - docs/SCALABILITY.md (measured fixture-scale numbers, ordered scaling path, explicit non-claims) and docs/OPERATIONS.md (topologies A-D, lifecycle/health, config validation, backup/rollback, troubleshooting).
+  - scripts/verification_worker.py: dedicated worker entrypoint (init_db + scan/webhook workers + signal handling) shipped with an honest docstring — execution split is a documented follow-up, not claimed done.
+- Tests executed: py_compile + import check for worker entrypoint; docker build patchpilot:p2 (366MB) + container smoke GET /api/ready 200 ready (migrations at 0011 head); prior full batches remain green.
+- Test results: green (image rebuilt with P1 changes included).
+- Known limitations: verification execution still synchronous in web process (split tracked); no HA/multi-node claims; benchmarks are fixture-scale only.
+- Next step: final validation sweep (full suite, PG migration re-check, Ollama gated re-check), RELEASE_REPORT/CHANGELOG refresh, final report.
