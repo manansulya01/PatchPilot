@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -39,6 +40,42 @@ def validate_webhook_url(url: str) -> str:
         if ip.is_private or ip.is_reserved or ip.is_multicast or ip.is_loopback:
             raise ValueError("Webhook URL host must not be a private, loopback, or reserved IP address.")
     return url
+
+
+def validate_resolved_host(hostname: str, *, allow_loopback: bool = False) -> None:
+    """Reject hostnames that resolve to non-public addresses (DNS rebinding).
+
+    Resolution errors fail closed: an unresolvable host is rejected rather
+    than handed to the HTTP client, which would resolve it again.
+    """
+    host = (hostname or "").lower()
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        if allow_loopback:
+            return
+        raise ValueError("Webhook URL host must not resolve to a private, loopback, or reserved address.")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if literal.is_private or literal.is_reserved or literal.is_multicast or literal.is_loopback:
+            raise ValueError("Webhook URL host must not resolve to a private, loopback, or reserved address.")
+        return
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, OSError) as exc:
+        raise ValueError("Webhook URL host could not be resolved; refusing delivery.") from exc
+    if not infos:
+        raise ValueError("Webhook URL host could not be resolved; refusing delivery.")
+    for info in infos:
+        sockaddr = info[4]
+        address = sockaddr[0] if sockaddr else ""
+        try:
+            resolved = ipaddress.ip_address(address)
+        except ValueError:
+            raise ValueError("Webhook URL host resolved to an invalid address; refusing delivery.") from None
+        if resolved.is_private or resolved.is_reserved or resolved.is_multicast or resolved.is_loopback or resolved.is_unspecified:
+            raise ValueError("Webhook URL host must not resolve to a private, loopback, or reserved address.")
 
 
 def _policy_dict(repo_id: str, policy: MaintenancePolicy | None) -> dict[str, Any]:
@@ -151,6 +188,10 @@ def dispatch_notification(
             return _notification_dict(rec) if rec else snapshot
     try:
         validate_webhook_url(url)
+        if transport is None:
+            parsed = urlparse(url)
+            allow_loopback = parsed.scheme.lower() == "http" and (parsed.hostname or "").lower() in {"localhost", "127.0.0.1", "::1"}
+            validate_resolved_host(parsed.hostname or "", allow_loopback=allow_loopback)
     except ValueError as exc:
         return _finish_dispatch(notification_id, "FAILED", str(exc), db_path=db_path)
     payload = {

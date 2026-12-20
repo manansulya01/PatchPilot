@@ -69,6 +69,9 @@ class Settings:
     github_redirect_uri: str | None
     github_api_base: str
     github_api_timeout_seconds: float = 20.0
+    max_request_body_bytes: int = 1_048_576
+    register_rate_limit_window_seconds: int = 300
+    register_rate_limit_max_attempts: int = 10
     verification_timeout_seconds: int = 120
     verification_image: str = "python:3.12-slim"
     verification_container_user: str = ""
@@ -108,6 +111,9 @@ def load_settings() -> Settings:
         github_redirect_uri=os.getenv("PATCHPILOT_GITHUB_REDIRECT_URI"),
         github_api_base=os.getenv("PATCHPILOT_GITHUB_API_BASE", "https://api.github.com").rstrip("/"),
         github_api_timeout_seconds=_env_float("PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS", 20.0, minimum=1.0, maximum=120.0),
+        max_request_body_bytes=_env_int("PATCHPILOT_MAX_REQUEST_BODY_BYTES", 1_048_576, minimum=1024, maximum=50_000_000),
+        register_rate_limit_window_seconds=_env_int("PATCHPILOT_REGISTER_RATE_WINDOW_SECONDS", 300, minimum=10, maximum=3600),
+        register_rate_limit_max_attempts=_env_int("PATCHPILOT_REGISTER_RATE_MAX_ATTEMPTS", 10, minimum=1, maximum=100),
         verification_timeout_seconds=_env_int("PATCHPILOT_VERIFICATION_TIMEOUT_SECONDS", 120, minimum=1, maximum=600),
         verification_image=os.getenv("PATCHPILOT_VERIFICATION_IMAGE", "python:3.12-slim").strip() or "python:3.12-slim",
         verification_container_user=os.getenv("PATCHPILOT_VERIFICATION_CONTAINER_USER", "").strip(),

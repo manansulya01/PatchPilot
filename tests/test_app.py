@@ -12,6 +12,19 @@ def setup_function():
         _config["base_url"] = "https://api.example.ai/v1"
 
 
+_auth_counter = [0]
+
+
+def _get_auth_headers():
+    _auth_counter[0] += 1
+    email = f"testapp{_auth_counter[0]}@example.com"
+    response = client.post("/api/auth/register", json={"email": email, "password": "password123"})
+    if response.status_code == 400:
+        response = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    assert response.status_code in (200, 201), response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
 def test_health():
     response = client.get("/api/health")
     assert response.status_code == 200
@@ -29,7 +42,7 @@ def test_homepage_serves_product_ui():
 
 
 def test_demo_analysis_is_explicitly_unverified():
-    response = client.post("/api/analyze", json={
+    response = client.post("/api/analyze", headers=_get_auth_headers(), json={
         "description": "The checkout discount total is wrong for multiple items.",
         "code": "def calculate_total(prices, discount):\\n    return sum(prices)",
         "language": "python",
@@ -49,12 +62,12 @@ def test_demo_analysis_is_explicitly_unverified():
 
 
 def test_connection_test_requires_configuration():
-    response = client.post("/api/config/test")
+    response = client.post("/api/config/test", headers=_get_auth_headers())
     assert response.status_code == 503
 
 
 def test_live_mode_requires_configuration():
-    response = client.post("/api/analyze", json={
+    response = client.post("/api/analyze", headers=_get_auth_headers(), json={
         "description": "A sufficiently detailed bug report.",
         "code": "print('hello')",
         "language": "python",
@@ -64,7 +77,7 @@ def test_live_mode_requires_configuration():
 
 
 def test_config_never_returns_api_key():
-    response = client.post("/api/config", json={
+    response = client.post("/api/config", headers=_get_auth_headers(), json={
         "api_key": "secret-example",
         "base_url": "https://api.example.ai/v1",
         "model": "example/model",
@@ -72,11 +85,11 @@ def test_config_never_returns_api_key():
     assert response.status_code == 200
     assert "api_key" not in response.json()
     assert "secret-example" not in response.text
-    assert client.get("/api/config").json()["configured"] is True
+    assert client.get("/api/config", headers=_get_auth_headers()).json()["configured"] is True
 
 
 def test_rejects_insecure_remote_base_url():
-    response = client.post("/api/config", json={
+    response = client.post("/api/config", headers=_get_auth_headers(), json={
         "api_key": "secret-example",
         "base_url": "http://example.com/v1",
         "model": "example/model",
@@ -85,7 +98,7 @@ def test_rejects_insecure_remote_base_url():
 
 
 def test_allows_local_openai_compatible_endpoint():
-    response = client.post("/api/config", json={
+    response = client.post("/api/config", headers=_get_auth_headers(), json={
         "base_url": "http://localhost:11434/v1",
         "model": "qwen3:8b",
     })
@@ -95,7 +108,7 @@ def test_allows_local_openai_compatible_endpoint():
 
 
 def test_allows_any_https_compatible_endpoint():
-    response = client.post("/api/config", json={
+    response = client.post("/api/config", headers=_get_auth_headers(), json={
         "api_key": "secret-example",
         "base_url": "https://models.example.org/v1",
         "model": "provider/model-name",
@@ -105,7 +118,7 @@ def test_allows_any_https_compatible_endpoint():
 
 
 def test_rejects_credentials_embedded_in_endpoint_url():
-    response = client.post("/api/config", json={
+    response = client.post("/api/config", headers=_get_auth_headers(), json={
         "api_key": "secret-example",
         "base_url": "https://user:password@models.example.org/v1",
         "model": "provider/model-name",
@@ -133,7 +146,7 @@ def test_connection_test_reports_success_without_key_leak(monkeypatch):
             )
 
     monkeypatch.setattr("app.OpenAI", FakeOpenAI)
-    response = client.post("/api/config/test")
+    response = client.post("/api/config/test", headers=_get_auth_headers())
     assert response.status_code == 200
     data = response.json()
     assert data["ok"] is True
@@ -144,13 +157,13 @@ def test_connection_test_reports_success_without_key_leak(monkeypatch):
 
 def test_connection_test_disabled_on_public_deployment(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "false")
-    response = client.post("/api/config/test")
+    response = client.post("/api/config/test", headers=_get_auth_headers())
     assert response.status_code == 403
 
 
 def test_config_reports_runtime_configuration_policy(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "false")
-    response = client.get("/api/config")
+    response = client.get("/api/config", headers=_get_auth_headers())
     assert response.status_code == 200
     assert response.json()["runtime_config_allowed"] is False
     assert "api_key" not in response.json()
@@ -196,7 +209,7 @@ def test_live_analysis_runs_two_passes_and_reports_provenance(monkeypatch):
             )
 
     monkeypatch.setattr("app.OpenAI", FakeOpenAI)
-    response = client.post("/api/analyze", json={
+    response = client.post("/api/analyze", headers=_get_auth_headers(), json={
         "description": "The output rounds too early.",
         "code": "def calculate(value):\\n    return round(value, 2)",
         "language": "python",
@@ -220,7 +233,7 @@ def test_live_analysis_disabled_even_if_server_key_is_configured(monkeypatch):
         _config["api_key"] = "test-secret"
         _config["model"] = "example-model"
         _config["base_url"] = "https://api.example.ai/v1"
-    response = client.post("/api/analyze", json={
+    response = client.post("/api/analyze", headers=_get_auth_headers(), json={
         "description": "A sufficiently detailed bug report.",
         "code": "print('hello')",
         "language": "python",
@@ -236,13 +249,13 @@ def test_connection_test_disabled_when_live_inference_is_off(monkeypatch):
         _config["api_key"] = "test-secret"
         _config["model"] = "example-model"
         _config["base_url"] = "https://api.example.ai/v1"
-    response = client.post("/api/config/test")
+    response = client.post("/api/config/test", headers=_get_auth_headers())
     assert response.status_code == 403
 
 
 def test_config_exposes_live_inference_policy_without_secrets(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_LIVE_INFERENCE", "false")
-    response = client.get("/api/config")
+    response = client.get("/api/config", headers=_get_auth_headers())
     assert response.status_code == 200
     assert response.json()["live_inference_allowed"] is False
     assert "api_key" not in response.json()

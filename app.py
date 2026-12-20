@@ -57,6 +57,7 @@ from core.observability import readiness, render_user_metrics
 from core.store import (
     authenticate_user,
     check_login_rate_limit,
+    check_rate_limit_key,
     clear_login_rate_limit,
     create_auth_session,
     create_repository,
@@ -135,6 +136,13 @@ def _error_payload(code: str, message: str, *, details: Any = None, request_id: 
 @app.middleware("http")
 async def _security_and_request_id(request: Request, call_next):
     request.state.request_id = _request_id(request)
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > get_settings().max_request_body_bytes:
+                return JSONResponse(status_code=413, content=_error_payload("payload_too_large", "Request body exceeds the size limit.", request_id=request.state.request_id))
+        except ValueError:
+            pass
     try:
         response = await call_next(request)
     except Exception:
@@ -247,6 +255,33 @@ def _connection_snapshot() -> dict:
         }
 
 
+def _bearer_token(request: Request) -> str | None:
+    auth = request.headers.get("authorization") or request.headers.get("Authorization")
+    if auth and auth.lower().startswith("bearer "):
+        return auth.split(" ", 1)[1].strip()
+    return None
+
+
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def get_current_user(request: Request) -> dict:
+    token = _bearer_token(request)
+    user = get_user_by_token(token) if token else None
+    if not user:
+        raise HTTPException(401, "Authentication required.")
+    return user
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Admin access required.")
+    return user
+
+
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     return (STATIC / "index.html").read_text(encoding="utf-8")
@@ -266,12 +301,12 @@ def ready():
 
 
 @app.get("/api/config", tags=["system"])
-def get_config():
+def get_config(user: dict = Depends(get_current_user)):
     return _connection_snapshot()
 
 
 @app.post("/api/config/test", tags=["system"])
-def test_connection():
+def test_connection(user: dict = Depends(get_current_user)):
     if not _live_inference_allowed():
         raise HTTPException(403, "Live model requests are disabled on this deployment.")
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
@@ -311,7 +346,7 @@ def test_connection():
 
 
 @app.post("/api/config", tags=["system"])
-def set_config(settings: ConnectionSettings):
+def set_config(settings: ConnectionSettings, user: dict = Depends(get_current_user)):
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
         raise HTTPException(403, "Runtime connection changes are disabled on this deployment. Configure credentials through the private server environment instead.")
     with _config_lock:
@@ -434,7 +469,7 @@ def _demo_result(req: BugRequest) -> dict:
 
 
 @app.post("/api/analyze", tags=["system"])
-def analyze(req: BugRequest):
+def analyze(req: BugRequest, user: dict = Depends(get_current_user)):
     if req.mode == "demo":
         return _demo_result(req)
     if not _live_inference_allowed():
@@ -603,31 +638,6 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
-def _bearer_token(request: Request) -> str | None:
-    auth = request.headers.get("authorization") or request.headers.get("Authorization")
-    if auth and auth.lower().startswith("bearer "):
-        return auth.split(" ", 1)[1].strip()
-    return None
-
-
-def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
-
-
-def get_current_user(request: Request) -> dict:
-    token = _bearer_token(request)
-    user = get_user_by_token(token) if token else None
-    if not user:
-        raise HTTPException(401, "Authentication required.")
-    return user
-
-
-def require_admin(user: dict = Depends(get_current_user)) -> dict:
-    if user.get("role") != "admin":
-        raise HTTPException(403, "Admin access required.")
-    return user
-
-
 @app.get("/api/metrics", tags=["system"])
 def metrics(user: dict = Depends(get_current_user)):
     return PlainTextResponse(render_user_metrics(user["id"]), media_type="text/plain; version=0.0.4; charset=utf-8")
@@ -638,6 +648,17 @@ def metrics(user: dict = Depends(get_current_user)):
 @app.post("/api/auth/register", status_code=201, tags=["auth"])
 def auth_register(req: RegisterRequest, request: Request):
     settings = get_settings()
+    ip = _client_ip(request) or "unknown"
+    try:
+        check_rate_limit_key(
+            f"register:{ip}",
+            settings.register_rate_limit_window_seconds,
+            settings.register_rate_limit_max_attempts,
+            "Too many registration attempts. Try again later.",
+        )
+    except PermissionError as exc:
+        record_audit_event("auth.register.rate_limited", "user", actor_user_id=None, ip_address=ip, detail={"email": req.email.strip().lower()})
+        raise HTTPException(429, str(exc)) from None
     if not settings.allow_registration and list_users_count() > 0:
         raise HTTPException(403, "Registration is disabled.")
     users_existing = list_users_count()

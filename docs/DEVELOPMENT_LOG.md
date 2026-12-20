@@ -357,3 +357,19 @@
 - Test results: 159 passed, 1 skipped (PG-only test counted separately: 1 passed on real PostgreSQL); docker smoke all green.
 - Known limitations: live GitHub/AI validation not performed (no credentials); see docs/RELEASE_REPORT.md.
 - Next step: human review/merge decision on PR #5 by maintainer (agent does not merge `main`).
+
+## 2026-12-20 - 0.5.0 Milestone V5.1 audit + security hardening
+
+- Date: 2026-12-20
+- Milestone: Phase A audit + Phase F critical/high fixes (toward 0.5.0 RC)
+- Baseline verified: HEAD 82b40f5, clean tree, PR #5 OPEN/unmerged, CI 48294610101 success at HEAD SHA; Docker daemon unavailable; Ollama 0.40.23 + local model present; uv present; no GitHub credentials set.
+- Implemented features:
+  - docs/AUDIT_0_4_0.md (per-subsystem classification + defects), docs/THREAT_MODEL.md, docs/SECURITY.md, docs/SECURITY_VALIDATION.md.
+  - HIGH fix: /api/config (GET/POST), /api/config/test, /api/analyze now require Bearer auth (get_current_user moved before config routes).
+  - Registration rate limiting (env-tunable window/cap, audit event) reusing the login limiter store.
+  - Request body cap via PATCHPILOT_MAX_REQUEST_BODY_BYTES (default 1 MiB) -> 413 in middleware.
+  - Notification webhook DNS-rebinding guard: resolve host, reject non-public addresses, fail closed on resolution errors (bypassed only for injected mock transports in tests).
+- Tests executed: compileall; pytest batches (test_app 17, test_security_hardening 4 incl. rebinding, test_notifications, milestone4 hardening, findings/scanner/github/repair/PR/verification batches all green).
+- Test results: all touched suites pass; 1 pre-existing PG skip in SQLite runs.
+- Known limitations: per-process rate-limit state; Content-Length-only body cap; webhook replay = delivery-id dedupe; live GitHub/AI/Docker validation pending credentials/daemon (documented).
+- Next step: Phase B GitHub live-validation guide + expanded mocked coverage; Phase E AI provider registry + Ollama live validation.

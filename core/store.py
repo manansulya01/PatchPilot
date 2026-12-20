@@ -162,6 +162,18 @@ def check_login_rate_limit(key: str) -> None:
     _LOGIN_ATTEMPTS[key] = attempts
 
 
+def check_rate_limit_key(key: str, window_seconds: int, max_attempts: int, message: str = "Too many attempts. Try again later.") -> None:
+    now = _now()
+    cutoff = now - timedelta(seconds=max(1, int(window_seconds)))
+    attempts = [t for t in _LOGIN_ATTEMPTS.get(key, []) if t > cutoff]
+    attempts = attempts[-max(0, int(max_attempts) + 5):]
+    if len(attempts) >= max(1, int(max_attempts)):
+        _LOGIN_ATTEMPTS[key] = attempts
+        raise PermissionError(message)
+    attempts.append(now)
+    _LOGIN_ATTEMPTS[key] = attempts
+
+
 def clear_login_rate_limit(key: str) -> None:
     _LOGIN_ATTEMPTS.pop(key, None)
 
