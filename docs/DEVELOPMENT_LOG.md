@@ -437,3 +437,15 @@
 - Test results: green (image rebuilt with P1 changes included).
 - Known limitations: verification execution still synchronous in web process (split tracked); no HA/multi-node claims; benchmarks are fixture-scale only.
 - Next step: final validation sweep (full suite, PG migration re-check, Ollama gated re-check), RELEASE_REPORT/CHANGELOG refresh, final report.
+
+## 2026-12-20 - Production-readiness final validation sweep (0.5.0)
+
+- Date: 2026-12-20
+- Milestone: final full-suite + PostgreSQL + gated Ollama re-validation; RELEASE_REPORT/CHANGELOG refresh
+- Implemented features:
+  - docs/RELEASE_REPORT.md: P1/P2 milestone rows + final validation matrix (163 passed/1 skipped final sweep; PG 4 passed; Ollama gated 2 passed/1 skipped; Docker backend live-validated).
+  - CHANGELOG 0.5.0: sandbox/patch-integrity + atomic-claim + chunked-body entries; testing/docs expansion.
+- Tests executed: compileall (app/core/findings/tests/scripts); node --check; pytest batches (54 + 43 + 52 + 14 = 163 passed, 1 skipped honest OS-symlink skip); PostgreSQL smoke (postgres:16-alpine, tests/test_migrations.py 4 passed); gated Ollama (2 passed, 1 skipped paid endpoint).
+- Test results: all green; Docker backend previously live-validated this cycle (baseline FAILED -> patched PASSED).
+- Known limitations: unchanged (live GitHub/paid-AI pending credentials/authorization; MED-4 process-global config deferred; lockfile regen deferred).
+- Next step: maintainer review/merge decision on PR #5 (no merge/publish performed).

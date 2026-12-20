@@ -15,8 +15,13 @@ behavior change below.
   authentication (were unauthenticated). The debug workspace requires
   sign-in.
 - Registration rate limiting; request-body size cap
-  (`PATCHPILOT_MAX_REQUEST_BODY_BYTES`, default 1 MiB → 413); notification
-  webhook DNS-rebinding guard (resolve-and-reject non-public addresses).
+  (`PATCHPILOT_MAX_REQUEST_BODY_BYTES`, default 1 MiB → 413, including
+  chunked bodies); notification webhook DNS-rebinding guard
+  (resolve-and-reject non-public addresses).
+- Verification refuses symlink-escaping copies and re-verifies stored patch
+  SHA-256 before applying (tamper → BLOCKED); patch generation skips
+  symlinked manifests and refuses oversized patches; scan/webhook job
+  claims are atomic conditional updates.
 
 ### AI providers
 
@@ -32,11 +37,17 @@ behavior change below.
 
 ### Testing & docs
 
-- End-to-end lifecycle test (`tests/test_end_to_end.py`), local benchmarks
+- End-to-end lifecycle test (`tests/test_end_to_end.py`), sandbox hardening
+  regressions (`tests/test_sandbox_hardening.py`), local benchmarks
   (`scripts/benchmark.py`, `docs/PERFORMANCE.md`).
-- `docs/AUDIT_0_4_0.md`, `docs/THREAT_MODEL.md`, `docs/SECURITY.md`,
-  `docs/SECURITY_VALIDATION.md`, `docs/GITHUB_LIVE_VALIDATION.md`,
-  `docs/AI_PROVIDERS.md`, updated `docs/RELEASE_REPORT.md`.
+- `docs/AUDIT_0_4_0.md`, `docs/FINAL_ARCHITECTURE_AUDIT.md`,
+  `docs/PRODUCTION_READINESS.md`, `docs/KNOWN_LIMITATIONS.md`,
+  `docs/THREAT_MODEL.md`, `docs/SECURITY.md`, `docs/SECURITY_REVIEW.md`,
+  `docs/SECURITY_VALIDATION.md`, `docs/SCALABILITY.md`, `docs/OPERATIONS.md`,
+  `docs/GITHUB_LIVE_VALIDATION.md`, `docs/AI_PROVIDERS.md`, updated
+  `docs/RELEASE_REPORT.md`.
+- Dedicated verification-worker entrypoint (`scripts/verification_worker.py`)
+  with documented topologies; execution split tracked as follow-up.
 
 ### Known limitations
 

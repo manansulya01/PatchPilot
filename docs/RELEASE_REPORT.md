@@ -31,18 +31,23 @@ Continuous Monitoring (scheduled scans, health trends, notifications).
 | 0.5.0 V5.1 audit + security hardening | `9d1d55d` | success (`50641946567`) |
 | 0.5.0 V5.2 provider registry + Ollama live validation | `73bcf25` | success (`50642489436`) |
 | 0.5.0 V5.3 sandbox hardening + E2E + benchmarks | `f220273` | success (`50642831013`) |
-| 0.5.0 RC assembly (UX auth states, version, changelog) | final commit on this branch | see PR checks |
+| 0.5.0 RC assembly (UX auth states, version, changelog) | `d5234b0` | success (`50643265395`) |
+| 0.5.0 P1 audit + sandbox/patch integrity + atomic claims | `cc72cdd` | success (`50645535708`) |
+| 0.5.0 P2 operations/topologies + worker entrypoint | `ffd3e05` | success (`50645848589`) |
+| 0.5.0 final validation + report refresh | final commit on this branch | see PR checks |
 
 ## Validation evidence (2026-12-20, 0.5.0 cycle)
 
 | Check | Result |
 |---|---|
-| Full local test suite (all test files, run in batches across V5.1–V5.3) | **green** (0.4.0 baseline 159 passed/1 skipped + new security, provider, and E2E tests; CI green per milestone) |
-| Security regressions | unauthenticated config/analyze → 401; oversized body → 413; registration limit → 429; DNS-rebinding webhook → FAILED with no transport call |
-| Live Ollama validation (gated) | **2 passed** (model discovery + chat JSON) against local Ollama 0.40.23; 1 skipped (no paid endpoint configured) |
-| PostgreSQL migrations/init | validated in 0.4.0 cycle (`postgres:16-alpine`, 1 passed); unchanged schema in 0.5.0 |
-| Docker image build + smoke | validated in 0.4.0 cycle; Docker daemon unavailable in the 0.5.0 session (argv unit-tested, runtime re-validation pending) |
-| Docker verification backend end-to-end | validated in 0.4.0 cycle (baseline FAILED → patched PASSED); local backend re-exercised this cycle incl. E2E |
+| Full local test suite (all test files, run in batches) | **163 passed, 1 skipped** in final-sweep batches (security 401/413/429, sandbox tamper/symlink-simulated, providers, E2E lifecycle all green); PG-only test counted separately below |
+| Security regressions | unauthenticated config/analyze → 401; oversized body → 413; registration limit → 429; DNS-rebinding webhook → FAILED with no transport call; tampered patch text → verification BLOCKED (hash mismatch) |
+| Live Ollama validation (gated) | **2 passed, 1 skipped** against local Ollama 0.40.23 (discovery + chat JSON); re-validated in final sweep |
+| PostgreSQL migrations/init | **4 passed** against real `postgres:16-alpine` in final sweep (full Alembic chain + CRUD); schema unchanged since 0.4.0 |
+| Docker image build + smoke | rebuilt `patchpilot:p2` (366MB); `GET /api/ready` 200 ready (DB ok, migrations at head) |
+| Docker verification backend end-to-end | **live-validated this cycle**: baseline FAILED (exit 1) → patched PASSED (exit 0), `docker_container`, source unchanged, zero leftover containers |
+| Local-copy verification acceptance | deliberately failing test fails baseline / passes patched; timeout typed `TIMED_OUT`; discarded/tampered patches `BLOCKED` |
+| Atomic job claims | sequential double-claim probes: first wins, second no-op (scans + webhooks) |
 | Static checks | `python -m compileall -q app.py core tests` pass; `node --check static/app.js` pass |
 
 ## Honest limitations / live-validation gaps
