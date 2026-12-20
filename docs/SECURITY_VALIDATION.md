@@ -24,10 +24,22 @@ replay = delivery-id dedupe only.
 - GitHub live validation: **not performed** — no App/OAuth/PAT credentials
   in the environment (checked by name only; values never printed). Mocked
   transports/fixtures used; setup documented in `docs/GITHUB_LIVE_VALIDATION.md`.
-- Docker daemon: **unavailable** in this session (CLI present, daemon down);
-  sandbox engine tests run on the labelled local-copy backend. Docker
-  backend re-validation is pending daemon availability.
+- Docker daemon: **available and exercised this cycle** (see P1 section).
 - Paid AI providers: env keys present but **not exercised** (no spend
   authorization); local Ollama live validation tracked in the AI milestone.
 
 No penetration test has been performed or is claimed.
+
+## Production-readiness cycle (2026-12-20, Milestone P1)
+
+| Control | Test / evidence | Result |
+|---|---|---|
+| Symlink-refusing verification copy | `tests/test_sandbox_hardening.py::test_verification_refuses_symlink_escape` (predicate-simulated where OS denies links: SKIP on this Windows session, never faked) + direct `_copy_repo_safely` probe (clean copy OK, simulated link refused) | PASS (probe) / honest SKIP (OS test) |
+| Patch tamper detection | `test_verification_refuses_tampered_patch_text` → `BLOCKED`, hash mismatch | PASS |
+| Symlinked manifest skipped | `test_patch_generation_skips_symlinked_manifest` (simulated predicate) → 422, outside file untouched | PASS |
+| Docker backend live | Real daemon: baseline FAILED (exit 1) → patched PASSED (exit 0), `docker_container`, source unchanged, zero leftover containers | PASS |
+| Atomic claims | Sequential double-claim probes for scans + webhooks (first wins, second no-op) | PASS |
+| Chunked body cap | Middleware bounded read (code-inspected; suites green) | PASS |
+
+Full baseline re-run this cycle: 165 passed, 1 skipped (PG-only counted
+separately in the 0.4.0 cycle; schema unchanged).

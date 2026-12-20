@@ -412,3 +412,16 @@
 - Test results: green.
 - Known limitations: unchanged from V5.3 (live GitHub/paid-AI pending authorization/credentials; Docker daemon re-validation pending).
 - Next step: maintainer review of PR #5; do not merge/publish without authorization.
+
+## 2026-12-20 - Production-readiness Milestone P1 (audit + sandbox/patch integrity)
+
+- Date: 2026-12-20
+- Baseline re-verified independently: HEAD d5234b0, clean tree, PR #5 OPEN/unmerged, CI 50643265395 success at HEAD SHA; fresh full-suite baseline 165 passed/1 skipped (batches); Docker daemon available this cycle.
+- Implemented features:
+  - docs/FINAL_ARCHITECTURE_AUDIT.md, docs/PRODUCTION_READINESS.md, docs/KNOWN_LIMITATIONS.md, docs/SECURITY_REVIEW.md (+ SECURITY_VALIDATION P1 section).
+  - HIGH fixes: symlink-refusing verification copies (_copy_repo_safely pre/post checks -> BLOCKED); patch SHA-256 re-verification before verification apply (tamper -> BLOCKED); symlinked-manifest skip + oversized-patch refusal in generation; PR patched-contents + apply-check containment.
+  - MEDIUM fixes: atomic conditional-UPDATE claims for scans/webhooks; UUID-suffixed materialization temp/backup dirs; bounded chunked-body read in middleware (413).
+- Tests executed: full baseline batches (165 passed, 1 skipped); new tests/test_sandbox_hardening.py (tamper PASS deterministic; symlink cases predicate-simulated on this Windows session: 2 passed incl. simulation, 1 honest OS skip); Docker live smoke (baseline FAILED -> patched PASSED, docker_container, source unchanged, no leftover containers); claim probes (first wins, second no-op for scans+webhooks); post-fix batches green.
+- Test results: green; symlink OS-level creation unavailable without privilege on this host (never faked).
+- Known limitations: MED-4 process-global model config deferred with rationale; per-process rate limits; lockfile regen deferred; live GitHub/paid-AI pending credentials/authorization.
+- Next step: Phase F/G/H operations + UX polish docs (SCALABILITY/OPERATIONS), final full-suite + PG/Docker re-validation, release report update.

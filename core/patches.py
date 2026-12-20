@@ -111,6 +111,25 @@ def _within_root(root: Path, relative: str) -> Path:
     return candidate
 
 
+MAX_PATCH_BYTES = 1_000_000
+
+
+def _read_source_file(path: Path) -> str | None:
+    """Read a manifest file, refusing symlinks and non-regular files."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        stat = path.stat()
+    except OSError:
+        return None
+    if stat.st_size > MAX_PATCH_BYTES:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _base_commit_sha(repo_path: Path) -> str | None:
     if not (repo_path / ".git").exists():
         return None
@@ -131,7 +150,9 @@ def _apply_check(originals: dict[str, str], patch_text: str) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="patchpilot-applycheck-") as tmp:
             root = Path(tmp)
             for rel, content in originals.items():
-                dest = root / rel
+                dest = (root / rel).resolve()
+                if root.resolve() not in dest.parents and dest != root.resolve():
+                    return {"status": "FAILED", "exit_code": None, "detail": f"Patch path escapes the temporary root: {rel}"}
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(content, encoding="utf-8")
             patch_file = root / "candidate.patch"
@@ -201,13 +222,8 @@ def generate_candidate_patch(
         total_replacements = 0
         for rel in source_files:
             path = _within_root(repo_root, str(rel))
-            if not path.is_file():
-                continue
-            if path.stat().st_size > 1_000_000:
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+            text = _read_source_file(path)
+            if text is None:
                 continue
             new_text, count = bump_manifest_text(str(rel), text, component, installed, target)
             if count and new_text != text:
@@ -228,6 +244,8 @@ def generate_candidate_patch(
                 422,
             )
         patch_text = "".join(diff_parts)
+        if len(patch_text.encode("utf-8")) > MAX_PATCH_BYTES:
+            raise CandidatePatchError("Generated patch exceeds the size limit; refusing to store an oversized patch.", 422)
         patch_sha = hashlib.sha256(patch_text.encode("utf-8")).hexdigest()
         guard = inspect_patch(patch_text)
         apply_check = _apply_check(originals, patch_text)

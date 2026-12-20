@@ -330,19 +330,21 @@ def mark_webhook_delivery(delivery_db_id: str, status: str, error: str | None = 
 
 
 def claim_webhook_delivery(delivery_db_id: str, db_path: str | Path | None = None) -> bool:
+    """Atomically claim a due delivery (conditional UPDATE, race-safe)."""
     now = _now()
+    from sqlalchemy import update as _update
+
     with db_session(db_path) as session:
-        rec = session.get(WebhookDelivery, delivery_db_id)
-        if not rec:
-            return False
-        if rec.status not in {"received", "failed_retry"}:
-            return False
-        if rec.next_attempt_at and _as_utc(rec.next_attempt_at) and _as_utc(rec.next_attempt_at) > _now():
-            return False
-        rec.status = "processing"
-        rec.locked_at = now
-        rec.attempt_count = (rec.attempt_count or 0) + 1
-        return True
+        result = session.execute(
+            _update(WebhookDelivery)
+            .where(
+                WebhookDelivery.id == delivery_db_id,
+                WebhookDelivery.status.in_(["received", "failed_retry"]),
+                (WebhookDelivery.next_attempt_at.is_(None)) | (WebhookDelivery.next_attempt_at <= now),
+            )
+            .values(status="processing", locked_at=now, attempt_count=WebhookDelivery.attempt_count + 1)
+        )
+        return bool(result.rowcount)
 
 
 def recover_stale_webhook_deliveries(stale_minutes: int = 15, max_attempts: int = 5, db_path: str | Path | None = None) -> int:

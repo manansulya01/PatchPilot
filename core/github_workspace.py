@@ -62,9 +62,10 @@ def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: s
     if root not in target.parents:
         raise ValueError("Invalid workspace path")
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
-    if tmp.exists():
-        shutil.rmtree(tmp, ignore_errors=True)
+    import uuid as _uuid
+
+    tmp = target.with_name(f"{target.name}.tmp-{_uuid.uuid4().hex[:12]}")
+    backup = target.with_name(f"{target.name}.bak-{_uuid.uuid4().hex[:12]}")
 
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -95,7 +96,6 @@ def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: s
             raise RuntimeError(f"git clone failed: {stderr[:500]}")
         if target.exists():
             # refresh: replace existing
-            backup = target.with_suffix(".bak")
             if backup.exists():
                 shutil.rmtree(backup, ignore_errors=True)
             target.replace(backup)
@@ -120,3 +120,5 @@ def materialize_repo(*, user_id: str, link_id: str, full_name: str, clone_url: s
                 pass
         if tmp.exists():
             shutil.rmtree(tmp, ignore_errors=True)
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)

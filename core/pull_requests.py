@@ -128,11 +128,12 @@ def _patched_contents(repo_path: Path, patch_text: str, changed_files: list[str]
         work.mkdir(parents=True)
         root = repo_path.resolve()
         for rel in changed_files:
-            src = (root / rel).resolve()
+            raw_src = root / rel
+            src = raw_src.resolve()
             if root not in src.parents and src != root:
                 raise PullRequestGateError("Changed file path escapes the repository root.", 422)
-            if not src.is_file():
-                raise PullRequestGateError(f"Changed file is missing from the repository: {rel}", 422)
+            if raw_src.is_symlink() or not src.is_file():
+                raise PullRequestGateError(f"Changed file is missing or is a symbolic link: {rel}", 422)
             dest = work / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")

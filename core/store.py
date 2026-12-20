@@ -662,17 +662,30 @@ def claim_next_queued_scan(worker_id: str, db_path: str | Path | None = None) ->
         )
         if not scan:
             return None
-        # SQLite has no SKIP LOCKED; single-process worker is fine.
+        # SQLite has no SKIP LOCKED; single-process worker is fine. On other
+        # engines the row is locked; on SQLite re-check the status before
+        # claiming so a concurrent claim cannot double-process a scan.
         if scan.status != "QUEUED":
             return None
-        scan.status = "RUNNING"
-        scan.claimed_at = now
-        scan.heartbeat_at = now
-        scan.updated_at = now
-        scan.worker_id = worker_id
-        scan.attempt_count = (scan.attempt_count or 0) + 1
-        repo = session.get(Repository, scan.repository_id)
+        from sqlalchemy import update as _update
+
+        result = session.execute(
+            _update(Scan)
+            .where(Scan.id == scan.id, Scan.status == "QUEUED")
+            .values(
+                status="RUNNING",
+                claimed_at=now,
+                heartbeat_at=now,
+                updated_at=now,
+                worker_id=worker_id,
+                attempt_count=Scan.attempt_count + 1,
+            )
+        )
+        if not result.rowcount:
+            return None
         session.flush()
+        session.refresh(scan)
+        repo = session.get(Repository, scan.repository_id)
         return {
             "scan_id": scan.id,
             "repository_id": scan.repository_id,

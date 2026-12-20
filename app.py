@@ -143,6 +143,17 @@ async def _security_and_request_id(request: Request, call_next):
                 return JSONResponse(status_code=413, content=_error_payload("payload_too_large", "Request body exceeds the size limit.", request_id=request.state.request_id))
         except ValueError:
             pass
+    elif request.method in {"POST", "PUT", "PATCH"}:
+        # Chunked uploads without Content-Length: bound the body read.
+        limit = get_settings().max_request_body_bytes
+        body = await request.body()
+        if len(body) > limit:
+            return JSONResponse(status_code=413, content=_error_payload("payload_too_large", "Request body exceeds the size limit.", request_id=request.state.request_id))
+
+        async def _receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        request._receive = _receive
     try:
         response = await call_next(request)
     except Exception:

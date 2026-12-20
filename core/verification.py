@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import re
@@ -146,6 +147,37 @@ def _check_copy_limits(src: Path) -> str | None:
     return None
 
 
+def _copy_repo_safely(src: Path, dest: Path) -> None:
+    """Copy a repository tree, refusing any symlinks (dirs or files).
+
+    shutil.copytree(symlinks=False) dereferences links, which would pull
+    content from outside the repository into the disposable workspace.
+    Refuse instead so verification never reads or writes outside the copy.
+    """
+    src_resolved = src.resolve()
+    for root, dirs, files in os.walk(src):
+        dirs[:] = [d for d in dirs if d not in IGNORE_NAMES]
+        for name in dirs + files:
+            entry = Path(root) / name
+            if entry.is_symlink():
+                raise ValueError(f"Repository contains a symbolic link ({name}); refusing to copy it for verification.")
+            try:
+                resolved = entry.resolve()
+            except OSError as exc:
+                raise ValueError(f"Repository entry could not be resolved safely ({name}).") from exc
+            if src_resolved not in resolved.parents and resolved != src_resolved:
+                raise ValueError(f"Repository entry escapes the repository root ({name}); refusing to copy it.")
+    shutil.copytree(
+        src, dest, symlinks=False,
+        ignore=shutil.ignore_patterns(*IGNORE_NAMES),
+    )
+    # Post-copy invariant: nothing in the copy is a symlink.
+    for root, dirs, files in os.walk(dest):
+        for name in dirs + files:
+            if (Path(root) / name).is_symlink():
+                raise ValueError("Verification copy unexpectedly contains a symbolic link; refusing to execute.")
+
+
 def create_and_run_verification(
     repository_id: str,
     candidate_patch_id: str,
@@ -208,6 +240,7 @@ def create_and_run_verification(
         patch_status = patch.status
         patch_text = patch.patch_text or ""
         patch_validation = patch.validation_json or {}
+        recorded_patch_sha = patch.patch_sha256 or ""
 
     outcome = _execute(
         run_id=run_id,
@@ -217,6 +250,7 @@ def create_and_run_verification(
         patch_validation=patch_validation,
         check_name=check_name,
         mode=mode,
+        recorded_patch_sha=recorded_patch_sha,
     )
     return _finish_run(run_id, outcome, db_path=db_path)
 
@@ -230,6 +264,7 @@ def _execute(
     patch_validation: dict[str, Any],
     check_name: str,
     mode: str,
+    recorded_patch_sha: str = "",
 ) -> dict[str, Any]:
     started = time.monotonic()
     started_at = _now()
@@ -255,6 +290,10 @@ def _execute(
 
     if patch_status == "DISCARDED":
         return done(status="BLOCKED", error_detail="Candidate patch has been discarded; verification refused.")
+    if recorded_patch_sha:
+        actual_sha = hashlib.sha256((patch_text or "").encode("utf-8")).hexdigest()
+        if actual_sha != recorded_patch_sha:
+            return done(status="BLOCKED", error_detail="Candidate patch content hash does not match the recorded patch SHA-256; verification refused until a clean patch is generated.")
     apply_check = (patch_validation.get("apply_check") or {}) if isinstance(patch_validation, dict) else {}
     if apply_check.get("status") == "FAILED":
         return done(status="BLOCKED", error_detail="Candidate patch failed its recorded apply validation; verification refused until a clean patch is generated.")
@@ -292,10 +331,10 @@ def _execute(
     tmp_root = Path(tempfile.mkdtemp(prefix="patchpilot-verify-"))
     try:
         work = tmp_root / "repo"
-        shutil.copytree(
-            repo_path, work, symlinks=False,
-            ignore=shutil.ignore_patterns(*IGNORE_NAMES),
-        )
+        try:
+            _copy_repo_safely(repo_path, work)
+        except ValueError as exc:
+            return done(status="BLOCKED", error_detail=str(exc))
         env = _scrubbed_env(tmp_root)
         if mode == "patched":
             patch_file = tmp_root / "candidate.patch"
