@@ -1,8 +1,8 @@
-# PatchPilot 0.4.0 — Release Delivery Report
+# PatchPilot 0.5.0 — Release Delivery Report
 
-- **Date:** 2026-12-09
+- **Date:** 2026-12-20
 - **Branch:** `product/autonomous-maintenance-engine` (PR #5, open and unmerged; `main` untouched)
-- **Migrations:** `0001_baseline` → `0011_notifications`
+- **Migrations:** `0001_baseline` → `0011_notifications` (unchanged in 0.5.0)
 - **External changes:** none committed (no secrets, tokens, databases, or generated sensitive data)
 
 ## Delivered lifecycle
@@ -27,38 +27,47 @@ Continuous Monitoring (scheduled scans, health trends, notifications).
 | M13 pipeline status | `5b2932a` | success |
 | M14 readiness/metrics/HSTS/container-user | `6296b3c` | success |
 | M15 deployment packaging (Docker/compose/Render) | `35fce7e` | success |
-| M16 final validation + this report | final commit on this branch | see PR checks |
+| M16 final validation + 0.4.0 report | `82b40f5` | success (`48294610101`) |
+| 0.5.0 V5.1 audit + security hardening | `9d1d55d` | success (`50641946567`) |
+| 0.5.0 V5.2 provider registry + Ollama live validation | `73bcf25` | success (`50642489436`) |
+| 0.5.0 V5.3 sandbox hardening + E2E + benchmarks | `f220273` | success (`50642831013`) |
+| 0.5.0 RC assembly (UX auth states, version, changelog) | final commit on this branch | see PR checks |
 
-## Validation evidence (2026-12-09)
+## Validation evidence (2026-12-20, 0.5.0 cycle)
 
 | Check | Result |
 |---|---|
-| Full local test suite (all 23 test files, run in batches) | **159 passed, 1 skipped** (PostgreSQL test, validated separately below), 5 warnings |
-| PostgreSQL migrations/init (`postgres:16-alpine` via Docker, `PATCHPILOT_TEST_DATABASE_URL`) | **1 passed** — full Alembic chain + basic CRUD on real PostgreSQL |
-| Docker image build (`patchpilot:m15`, 365MB) + smoke | build exit 0; `GET /api/ready` 200 `ready` (DB ok, migrations at head `0011_notifications`); `POST /api/auth/register` 201 |
-| Docker verification backend end-to-end | baseline run **FAILED**, patched run **PASSED** (`runner_kind=docker_container`, exit 0), original source unchanged |
-| Local-copy verification acceptance | deliberately failing test fails baseline / passes patched; timeout typed `TIMED_OUT`; discarded patches `BLOCKED` |
+| Full local test suite (all test files, run in batches across V5.1–V5.3) | **green** (0.4.0 baseline 159 passed/1 skipped + new security, provider, and E2E tests; CI green per milestone) |
+| Security regressions | unauthenticated config/analyze → 401; oversized body → 413; registration limit → 429; DNS-rebinding webhook → FAILED with no transport call |
+| Live Ollama validation (gated) | **2 passed** (model discovery + chat JSON) against local Ollama 0.40.23; 1 skipped (no paid endpoint configured) |
+| PostgreSQL migrations/init | validated in 0.4.0 cycle (`postgres:16-alpine`, 1 passed); unchanged schema in 0.5.0 |
+| Docker image build + smoke | validated in 0.4.0 cycle; Docker daemon unavailable in the 0.5.0 session (argv unit-tested, runtime re-validation pending) |
+| Docker verification backend end-to-end | validated in 0.4.0 cycle (baseline FAILED → patched PASSED); local backend re-exercised this cycle incl. E2E |
 | Static checks | `python -m compileall -q app.py core tests` pass; `node --check static/app.js` pass |
-| YAML configs | `docker-compose.yml`, `render.yaml`, `.github/dependabot.yml` parse OK |
-| GitHub CI (Tests workflow, per milestone) | success on every pushed milestone commit (latest verified before this report) |
 
 ## Honest limitations / live-validation gaps
 
 - **Live GitHub validation not performed:** no real GitHub App/OAuth/PAT
   credentials or webhook deliveries were available. PR creation, sync, and
   webhooks are validated with mocked clients/transports and local git
-  fixtures only.
-- **Live AI validation not performed:** AI explanations follow the existing
-  OpenAI-compatible flow and are tested with fakes; no provider was called.
+  fixtures only. Procedure: `docs/GITHUB_LIVE_VALIDATION.md`.
+- **Live AI validation (paid providers) not performed:** `OPENAI_API_KEY`/
+  `GEMINI_API_KEY` env vars were present but deliberately not exercised (no
+  spend authorization). **Local Ollama was live-validated** (discovery + chat).
+- **Docker daemon unavailable** during the 0.5.0 session: sandbox argv is
+  unit-tested; runtime re-validation pending daemon availability.
 - **Verification in the app container:** the Docker backend needs Docker API
   access from the app host; mounting the host socket into the app container
   is deliberately not wired into the shipped Dockerfile/Compose.
 - **Candidate patches** cover deterministic dependency-manifest bumps
   (requirements/package.json/quoted pins) only; no lockfile regeneration.
 - **Notifications** support one severity threshold and generic HTTPS
-  webhooks; no email/Slack providers, no signed payloads.
+  webhooks; no email/Slack providers, no signed payloads. DNS-rebinding
+  guard resolves at dispatch time (TOCTOU residual documented).
 - Continuous maintenance has scheduled scans + trends; CI-failure ingestion
   and post-merge regression monitoring remain planned (ROADMAP Phase 5/6).
+- Rate limits are per-process; body cap uses `Content-Length` (chunked
+  residual). See `docs/SECURITY_VALIDATION.md`.
 
 ## How to run
 

@@ -2,7 +2,49 @@
 
 All notable changes to PatchPilot are documented here. Dates are UTC.
 
-## 0.4.0 — 2026-12-09
+## 0.5.0 — 2026-12-20 (release candidate)
+
+External validation, production hardening, security, scalability, and
+product-excellence pass over 0.4.0. No schema changes (migrations remain
+`0001`–`0011`); safe to upgrade from 0.4.0 by redeploying — note the
+behavior change below.
+
+### Security (breaking behavior change)
+
+- `/api/config`, `/api/config/test`, and `/api/analyze` now require Bearer
+  authentication (were unauthenticated). The debug workspace requires
+  sign-in.
+- Registration rate limiting; request-body size cap
+  (`PATCHPILOT_MAX_REQUEST_BODY_BYTES`, default 1 MiB → 413); notification
+  webhook DNS-rebinding guard (resolve-and-reject non-public addresses).
+
+### AI providers
+
+- Provider presets/metadata (Ollama/OpenAI/Gemini/custom) in
+  `GET /api/config`; classifications are metadata-only.
+- Live-validated locally against Ollama (gated test suite); OpenAI/Gemini
+  remain mocked pending authorized spend.
+
+### Verification sandbox
+
+- Docker argv hardening (ownership label, `nofile` ulimit, stop-timeout,
+  tmpfs size cap, explicit mount mode); runs record `docker_version`.
+
+### Testing & docs
+
+- End-to-end lifecycle test (`tests/test_end_to_end.py`), local benchmarks
+  (`scripts/benchmark.py`, `docs/PERFORMANCE.md`).
+- `docs/AUDIT_0_4_0.md`, `docs/THREAT_MODEL.md`, `docs/SECURITY.md`,
+  `docs/SECURITY_VALIDATION.md`, `docs/GITHUB_LIVE_VALIDATION.md`,
+  `docs/AI_PROVIDERS.md`, updated `docs/RELEASE_REPORT.md`.
+
+### Known limitations
+
+Live GitHub validation pending credentials; Docker daemon was unavailable
+for re-validation this cycle (local backend exercised); lockfile
+regeneration deferred; see `docs/RELEASE_REPORT.md`.
+
+## 0.4.0 - 2026-12-09
 
 Autonomous maintenance engine release on branch
 `product/autonomous-maintenance-engine` (PR #5). Migrations 0001–0011.

@@ -668,7 +668,12 @@ async function refreshConfig() {
     $("connection-dot").classList.toggle("connected", Boolean(data.configured) && liveInferenceAllowed);
     if (data.base_url) $("base-url").value = data.base_url;
     if (data.model) $("model-id").value = data.model;
-  } catch (_) { $("connection-title").textContent = "Server unavailable"; $("connection-subtitle").textContent = "Check the local backend"; }
+    const note = $("mode-note");
+    if (note) note.textContent = data.provider && data.provider.provider ? `Provider: ${data.provider.label || data.provider.provider}` : note.textContent;
+  } catch (_) {
+    if (!authToken) { $("connection-title").textContent = "Sign in required"; $("connection-subtitle").textContent = "Model settings unlock after sign-in"; }
+    else { $("connection-title").textContent = "Server unavailable"; $("connection-subtitle").textContent = "Check the local backend"; }
+  }
 }
 async function saveSettings(event) {
   event.preventDefault();
@@ -704,6 +709,7 @@ async function runAnalysis() {
   const mode = $("mode").value;
   if (description.length < 5) { toast("Add a more detailed bug report first.", true); $("bug-description").focus(); return; }
   if (!code.trim()) { toast("Add the relevant source code first.", true); $("source-code").focus(); return; }
+  if (!authToken) { showAuthGate(); toast("Sign in to use the debug workspace and model settings.", true); return; }
   $("analyze").disabled = true; $("analyze").innerHTML = '<span class="loader-small"></span> Analyzing…';
   setStatus("ANALYZING"); showResultView("loading");
   $("loading-caption").textContent = mode === "live" ? "Requesting analysis from your configured model" : "Preparing clearly labeled illustrative output";

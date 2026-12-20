@@ -399,3 +399,16 @@
 - Test results: green; Docker daemon unavailable this session so docker-backend runtime re-validation remains pending (argv unit-tested).
 - Known limitations: lockfile regeneration intentionally deferred (unsafe without isolated package-manager execution proof); benchmarks are fixture-scale, not load tests.
 - Next step: Phase H frontend audit fixes + Phase I topology docs, then 0.5.0 release-candidate assembly (version bump, changelog, RELEASE_REPORT update).
+
+## 2026-12-20 - 0.5.0 release candidate assembly
+
+- Date: 2026-12-20
+- Milestone: Phase H auth-state UX + Phase K/I release engineering (0.5.0 RC)
+- Implemented features:
+  - Frontend: debug-workspace analyze gated on sign-in with auth-gate prompt; refreshConfig distinguishes signed-out vs server-error and surfaces provider label from /api/config.
+  - Version alignment: FastAPI version and sidebar both 0.5.0; CHANGELOG 0.5.0 entry (incl. breaking auth behavior note + migration note: no schema change from 0.4.0).
+  - docs/RELEASE_REPORT.md updated to 0.5.0 (V5.1-V5.3 + RC rows, current validation matrix, honest gaps).
+- Tests executed: compileall; node --check; pytest test_app+security+ai+e2e (23 passed, 2 skipped gated) and verification+PR+notifications (19 passed).
+- Test results: green.
+- Known limitations: unchanged from V5.3 (live GitHub/paid-AI pending authorization/credentials; Docker daemon re-validation pending).
+- Next step: maintainer review of PR #5; do not merge/publish without authorization.
