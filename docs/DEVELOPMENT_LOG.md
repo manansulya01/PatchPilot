@@ -386,3 +386,16 @@
 - Test results: Ollama live-validated locally; OpenAI/Gemini mocked only (keys present but not exercised without spend authorization).
 - Known limitations: GitHub live validation pending credentials; provider usage/cost metadata limited to model+latency already returned by analyze/config-test.
 - Next step: Phase C/D patch-engine + sandbox maturity (lockfile strategy in isolated env, docker argv hardening review), Phase G benchmarks, Phase J E2E lifecycle test.
+
+## 2026-12-20 - 0.5.0 Milestone V5.3 sandbox argv hardening, E2E lifecycle test, benchmarks
+
+- Date: 2026-12-20
+- Milestone: Phase D hardening + Phase G measurements + Phase J E2E (toward 0.5.0 RC)
+- Implemented features:
+  - Docker argv: ownership label patchpilot.verification=true, --ulimit nofile=256:256, --stop-timeout 5, tmpfs size cap 256m, explicit :rw mount suffix; run environment records docker_version.
+  - tests/test_end_to_end.py: full lifecycle (register->scan->finding->investigate->compare->plan->patch->baseline FAIL/patched PASS->approve->PR gate->schedule->policy->trends->notifications->audit->cross-user 404).
+  - scripts/benchmark.py + docs/PERFORMANCE.md with measured local numbers (scanner ~0.6-1.6ms median at fixture scale; API reads ~37-40ms in-process).
+- Tests executed: pytest test_end_to_end+test_verification+test_candidate_patches (14 passed); benchmark script run.
+- Test results: green; Docker daemon unavailable this session so docker-backend runtime re-validation remains pending (argv unit-tested).
+- Known limitations: lockfile regeneration intentionally deferred (unsafe without isolated package-manager execution proof); benchmarks are fixture-scale, not load tests.
+- Next step: Phase H frontend audit fixes + Phase I topology docs, then 0.5.0 release-candidate assembly (version bump, changelog, RELEASE_REPORT update).

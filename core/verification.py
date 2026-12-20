@@ -58,6 +58,18 @@ def _docker_available() -> bool:
     return proc.returncode == 0
 
 
+def _docker_version() -> str | None:
+    docker = shutil.which("docker")
+    if not docker:
+        return None
+    try:
+        proc = subprocess.run([docker, "--version"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    first = (proc.stdout or "").strip().splitlines()
+    return first[0] if first else None
+
+
 def _truncate_output(text: str) -> tuple[str, bool]:
     if len(text) <= OUTPUT_LIMIT:
         return text, False
@@ -91,15 +103,18 @@ def _docker_command(name: str, copy_dir: Path, argv: list[str], image: str, user
     cmd = [
         "docker", "run", "--rm",
         "--name", name,
+        "--label", "patchpilot.verification=true",
         "--network", "none",
         "--memory", "512m",
         "--cpus", "1",
         "--pids-limit", "128",
+        "--ulimit", "nofile=256:256",
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
         "--read-only",
-        "--tmpfs", "/tmp",
-        "-v", f"{copy_dir}:/work",
+        "--tmpfs", "/tmp:size=256m,mode=1777",
+        "--stop-timeout", "5",
+        "-v", f"{copy_dir}:/work:rw",
         "-w", "/work",
         "-e", "PYTHONNOUSERSITE=1",
         "-e", "GIT_TERMINAL_PROMPT=0",
@@ -178,6 +193,7 @@ def create_and_run_verification(
                 "backend_choice": _backend_choice(),
                 "platform": platform.platform(),
                 "python_version": sys.version.split()[0],
+                "docker_version": _docker_version(),
                 "mode": mode,
                 "check_name": check_name,
             },
