@@ -75,6 +75,9 @@ class Settings:
     verification_timeout_seconds: int = 120
     verification_image: str = "python:3.12-slim"
     verification_container_user: str = ""
+    verification_worker_poll_seconds: float = 2.0
+    verification_lease_seconds: int = 300
+    verification_queued_default: bool = True
     token_encryption_key: str | None = None
 
 
@@ -117,6 +120,9 @@ def load_settings() -> Settings:
         verification_timeout_seconds=_env_int("PATCHPILOT_VERIFICATION_TIMEOUT_SECONDS", 120, minimum=1, maximum=600),
         verification_image=os.getenv("PATCHPILOT_VERIFICATION_IMAGE", "python:3.12-slim").strip() or "python:3.12-slim",
         verification_container_user=os.getenv("PATCHPILOT_VERIFICATION_CONTAINER_USER", "").strip(),
+        verification_worker_poll_seconds=_env_float("PATCHPILOT_VERIFICATION_WORKER_POLL_SECONDS", 2.0, minimum=0.1, maximum=60.0),
+        verification_lease_seconds=_env_int("PATCHPILOT_VERIFICATION_LEASE_SECONDS", 300, minimum=30, maximum=3600),
+        verification_queued_default=_env_bool("PATCHPILOT_VERIFICATION_QUEUED_DEFAULT", True),
         token_encryption_key=os.getenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY"),
     )
 

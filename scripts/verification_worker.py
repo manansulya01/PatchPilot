@@ -1,16 +1,15 @@
-"""Dedicated verification worker entrypoint (Milestone P2).
+"""Dedicated workers entrypoint (0.6 Milestone 1).
 
-Runs the durable webhook/scan workers is NOT this module's job — this entrypoint
-exists so deployments can run verification-heavy workloads in a separate
-process/container from the web app (see docs/DEPLOYMENT.md topologies).
+Runs the durable background workers in a separate process from the web app:
+scan worker, webhook worker, notification dispatch sweep (via scan loop),
+and the verification worker. The web process enqueues verification runs
+(status 202); this process claims and executes them with leases/heartbeats
+so repository checks never run inside the FastAPI process.
 
-Current behavior: starts the scan + webhook background workers and blocks
-until SIGINT/SIGTERM. Verification execution itself is still invoked
-synchronously by the web process through core.verification; splitting job
-execution into this process is a documented follow-up (docs/SCALABILITY.md)
-requiring a queued verification_runs dispatch loop. This entrypoint is
-shipped so the topology, permissions, and health surface exist and are
-tested before the execution split lands.
+Trust boundary: this process holds DB credentials and the encryption key
+(for decrypting stored tokens it never uses during verification). The
+verification executor scrubs the child environment, so check processes and
+containers never receive application secrets. See docs/OPERATIONS.md.
 """
 from __future__ import annotations
 
@@ -20,6 +19,7 @@ import time
 
 from core.db import init_db
 from core.scan_worker import start_scan_worker, stop_scan_worker
+from core.verification_worker import start_verification_worker, stop_verification_worker
 from core.webhook_worker import start_webhook_worker, stop_webhook_worker
 
 
@@ -27,6 +27,8 @@ def main() -> None:
     init_db()
     start_scan_worker()
     start_webhook_worker()
+    if os.getenv("PATCHPILOT_DISABLE_VERIFICATION_WORKER", "false").lower() not in {"1", "true", "yes"}:
+        start_verification_worker()
     stop_event = {"stop": False}
 
     def _handle(signum, frame):  # noqa: ARG001
@@ -44,6 +46,7 @@ def main() -> None:
     finally:
         stop_scan_worker()
         stop_webhook_worker()
+        stop_verification_worker()
 
 
 if __name__ == "__main__":

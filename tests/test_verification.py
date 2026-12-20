@@ -84,23 +84,36 @@ def _local_backend(monkeypatch):
     monkeypatch.setenv("PATCHPILOT_ALLOW_LOCAL_VERIFICATION", "true")
 
 
+def _post_and_drain(c, headers, repo_id, payload):
+    """POST a verification (queued by default), then drain via the worker."""
+    from core.verification_worker import get_verification_worker
+
+    resp = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json=payload, headers=headers)
+    assert resp.status_code in (200, 201, 202), resp.text
+    body = resp.json()
+    if body.get("executed") is False or body.get("status") == "QUEUED":
+        get_verification_worker().drain(max_jobs=10)
+        fetched = c.get(f"/api/repositories/{repo_id}/verifications/{body['id']}", headers=headers)
+        assert fetched.status_code == 200, fetched.text
+        return fetched.json()
+    return body
+
+
 def test_verification_baseline_fails_and_patched_passes(tmp_path, monkeypatch):
     _local_backend(monkeypatch)
     c = TestClient(app)
     headers, _ = _auth(c)
     repo_id, repo_dir, _plan = _setup(c, headers, tmp_path)
 
-    r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json={"check_name": "pytest", "mode": "baseline"}, headers=headers)
-    assert r.status_code == 201, r.text
-    baseline = r.json()
+    baseline = _post_and_drain(c, headers, repo_id, {"check_name": "pytest", "mode": "baseline"})
+
     assert baseline["status"] == "FAILED"
     assert baseline["exit_code"] not in (0, None)
     assert baseline["runner_kind"] == "local_copy_subprocess"
     assert baseline["patch_sha256"]
 
-    r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json={"check_name": "pytest", "mode": "patched"}, headers=headers)
-    assert r.status_code == 201, r.text
-    patched = r.json()
+    patched = _post_and_drain(c, headers, repo_id, {"check_name": "pytest", "mode": "patched"})
+
     assert patched["status"] == "PASSED", patched
     assert patched["exit_code"] == 0
     assert "1 passed" in patched["stdout"]
@@ -122,10 +135,9 @@ def test_verification_blocked_without_backend(tmp_path, monkeypatch):
     c = TestClient(app)
     headers, _ = _auth(c)
     repo_id, _repo_dir, _plan = _setup(c, headers, tmp_path)
-    r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json={"check_name": "pytest", "mode": "patched"}, headers=headers)
-    assert r.status_code == 201, r.text
-    assert r.json()["status"] == "BLOCKED"
-    assert "Docker" in r.json()["error_detail"]
+    run = _post_and_drain(c, headers, repo_id, {"check_name": "pytest", "mode": "patched"})
+    assert run["status"] == "BLOCKED"
+    assert "Docker" in run["error_detail"]
 
 
 def test_verification_rejects_unknown_check(tmp_path, monkeypatch):
@@ -145,10 +157,9 @@ def test_verification_timeout_is_typed(tmp_path, monkeypatch):
     c = TestClient(app)
     headers, _ = _auth(c)
     repo_id, _repo_dir, _plan = _setup(c, headers, tmp_path, extra_files={"test_slow.py": "import time\ntime.sleep(30)\n\ndef test_slow():\n    assert True\n"})
-    r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json={"check_name": "pytest", "mode": "baseline"}, headers=headers)
-    assert r.status_code == 201, r.text
-    assert r.json()["status"] == "TIMED_OUT"
-    assert r.json()["timed_out"] is True
+    run = _post_and_drain(c, headers, repo_id, {"check_name": "pytest", "mode": "baseline"})
+    assert run["status"] == "TIMED_OUT"
+    assert run["timed_out"] is True
 
 
 def test_verification_discarded_patch_blocked(tmp_path, monkeypatch):
@@ -158,9 +169,8 @@ def test_verification_discarded_patch_blocked(tmp_path, monkeypatch):
     repo_id, _repo_dir, _plan = _setup(c, headers, tmp_path)
     r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/rollback", json={}, headers=headers)
     assert r.status_code == 200
-    r = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-verify/verifications", json={"check_name": "pytest", "mode": "patched"}, headers=headers)
-    assert r.status_code == 201, r.text
-    assert r.json()["status"] == "BLOCKED"
+    run = _post_and_drain(c, headers, repo_id, {"check_name": "pytest", "mode": "patched"})
+    assert run["status"] == "BLOCKED"
 
 
 def test_docker_command_shape_is_hardened(tmp_path):

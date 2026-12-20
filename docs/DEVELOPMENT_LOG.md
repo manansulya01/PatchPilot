@@ -449,3 +449,17 @@
 - Test results: all green; Docker backend previously live-validated this cycle (baseline FAILED -> patched PASSED).
 - Known limitations: unchanged (live GitHub/paid-AI pending credentials/authorization; MED-4 process-global config deferred; lockfile regen deferred).
 - Next step: maintainer review/merge decision on PR #5 (no merge/publish performed).
+
+## 2026-12-20 - 0.6 Milestone 1: dedicated verification workers
+
+- Date: 2026-12-20
+- Checkpoint verified: HEAD 467100b, clean tree, PR #5 OPEN/unmerged, CI 50646324147 success at HEAD.
+- Implemented features:
+  - Migration `0012_verification_workers`: worker_id, lease_expires_at, heartbeat_at, attempt_count, max_attempts on verification_runs (+indexes).
+  - Durable queue: enqueue_verification (validated payload, QUEUED), claim_next_verification (atomic conditional UPDATE lease), heartbeat_verification, recover_stale_verifications (expired lease -> QUEUED or ERROR at max attempts), execute_claimed_verification, drain_verifications, idempotent _finish_run (terminal runs never overwritten).
+  - core/verification_worker.py (claim/execute/heartbeat/recover loop, health) started by scripts/verification_worker.py alongside scan/webhook workers; API now queues by default (202, executed:false) with PATCHPILOT_VERIFICATION_QUEUED_DEFAULT opt-out; GET /api/workers/verification/health.
+  - Tests: tests/test_verification_queue.py (enqueue-only API, atomic single-winner claim, expired-lease recovery+retry, exhausted attempts -> ERROR, worker execution + idempotent duplicate completion, health auth); existing verification/E2E/sandbox tests converted to queued+drain contract.
+- Tests executed: test_verification_queue (6 passed), test_verification (7), test_sandbox_hardening+test_end_to_end (3 passed, 1 skip), test_pull_requests+pipeline+migrations (10 passed, 1 skip). compileall clean.
+- Test results: all green.
+- Known limitations: single DB-backed queue (no Redis needed; documented), worker execution still bounded by the sandbox backends, no cancellation endpoint yet (timeout + lease recovery cover stuck runs).
+- Next step: Milestone 2 per-user AI provider configuration.

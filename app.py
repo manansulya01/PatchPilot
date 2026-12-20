@@ -48,7 +48,7 @@ from core.github_workspace import materialize_repo
 from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
 from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
-from core.verification import create_and_run_verification, get_verification, list_verifications
+from core.verification import create_and_run_verification, drain_verifications, enqueue_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
@@ -1149,15 +1149,22 @@ class VerificationCreateRequest(BaseModel):
     mode: str = Field(default="patched", max_length=32)
 
 
-@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/verifications", status_code=201, tags=["verification"])
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/verifications", status_code=202, tags=["verification"])
 def verification_create(repo_id: str, patch_id: str, req: VerificationCreateRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
     check_name = req.check_name if req else "pytest"
     mode = req.mode if req else "patched"
+    queued_default = get_settings().verification_queued_default
     try:
+        if queued_default:
+            run = enqueue_verification(repo_id, patch_id, check_name=check_name, mode=mode, user_id=user["id"])
+            run["executed"] = False
+            record_audit_event("verification.queued", "verification_run", run["id"], actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "candidate_patch_id": patch_id, "check_name": check_name, "mode": mode, "status": run["status"]})
+            return run
         run = create_and_run_verification(repo_id, patch_id, check_name=check_name, mode=mode, user_id=user["id"])
+        run["executed"] = True
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:
@@ -1186,6 +1193,19 @@ def verification_get(repo_id: str, run_id: str, user: dict = Depends(get_current
     if not run:
         raise HTTPException(404, "Verification run not found.")
     return run
+
+
+@app.get("/api/workers/verification/health", tags=["verification"])
+def verification_worker_health_endpoint(user: dict = Depends(get_current_user)):
+    from core.verification_worker import verification_worker_health
+
+    health = verification_worker_health()
+    return {
+        "worker_id": health.get("worker_id"),
+        "alive": bool(health.get("alive")),
+        "queued_default": bool(get_settings().verification_queued_default),
+        "poll_seconds": float(get_settings().verification_worker_poll_seconds),
+    }
 
 
 # --- Approvals & pull requests (Milestone 10) ---

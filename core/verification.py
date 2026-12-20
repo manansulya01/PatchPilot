@@ -178,6 +178,193 @@ def _copy_repo_safely(src: Path, dest: Path) -> None:
                 raise ValueError("Verification copy unexpectedly contains a symbolic link; refusing to execute.")
 
 
+def enqueue_verification(
+    repository_id: str,
+    candidate_patch_id: str,
+    *,
+    check_name: str = "pytest",
+    mode: str = "patched",
+    user_id: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Create a durable QUEUED verification run without executing it.
+
+    The dedicated verification worker (or an inline drain in tests) claims
+    it atomically. Payload validation mirrors create_and_run_verification.
+    """
+    if check_name not in ALLOWED_CHECKS:
+        allowed = ", ".join(sorted(ALLOWED_CHECKS))
+        raise ValueError(f"Unknown verification check '{check_name}'. Allowed checks: {allowed}.")
+    if mode not in {"patched", "baseline"}:
+        raise ValueError("Verification mode must be 'patched' or 'baseline'.")
+    now = _now()
+    with db_session(db_path) as session:
+        repo = session.get(Repository, repository_id)
+        if not repo:
+            raise KeyError("Repository not found")
+        patch = session.get(CandidatePatch, candidate_patch_id)
+        if not patch or patch.repository_id != repository_id:
+            raise KeyError("Candidate patch not found")
+        run = VerificationRun(
+            id=_new_id("ver"),
+            repository_id=repository_id,
+            candidate_patch_id=patch.id,
+            repair_plan_id=patch.repair_plan_id,
+            finding_key=patch.finding_key,
+            check_name=check_name,
+            mode=mode,
+            status="QUEUED",
+            runner_kind="not_run",
+            isolation_level="none",
+            patch_sha256=patch.patch_sha256,
+            command_json=[],
+            attempt_count=0,
+            max_attempts=3,
+            environment_json={
+                "backend_choice": _backend_choice(),
+                "platform": platform.platform(),
+                "python_version": sys.version.split()[0],
+                "docker_version": _docker_version(),
+                "mode": mode,
+                "check_name": check_name,
+                "queued": True,
+            },
+            triggered_by_user_id=user_id,
+            created_at=now,
+            metadata_json={"base_commit_sha": patch.base_commit_sha},
+        )
+        session.add(run)
+        session.flush()
+        return _run_dict(run)
+
+
+def claim_next_verification(worker_id: str, *, db_path: str | Path | None = None, now: Any = None) -> dict[str, Any] | None:
+    """Atomically lease the oldest QUEUED run (conditional UPDATE)."""
+    from datetime import timedelta as _td
+
+    from sqlalchemy import update as _update
+
+    current = now or _now()
+    lease_seconds = int(get_settings().verification_lease_seconds)
+    lease_expires = current + _td(seconds=lease_seconds)
+    with db_session(db_path) as session:
+        candidate = session.scalar(
+            select(VerificationRun.id)
+            .where(VerificationRun.status == "QUEUED")
+            .order_by(VerificationRun.created_at.asc())
+            .limit(1)
+        )
+        if not candidate:
+            return None
+        result = session.execute(
+            _update(VerificationRun)
+            .where(VerificationRun.id == candidate, VerificationRun.status == "QUEUED")
+            .values(
+                status="RUNNING",
+                worker_id=worker_id,
+                lease_expires_at=lease_expires,
+                heartbeat_at=current,
+                started_at=current,
+                attempt_count=VerificationRun.attempt_count + 1,
+            )
+        )
+        if not result.rowcount:
+            return None
+        session.flush()
+        rec = session.get(VerificationRun, candidate)
+        return _run_dict(rec) if rec else None
+
+
+def heartbeat_verification(run_id: str, worker_id: str, *, db_path: str | Path | None = None) -> bool:
+    from datetime import timedelta as _td
+
+    current = _now()
+    lease_expires = current + _td(seconds=int(get_settings().verification_lease_seconds))
+    with db_session(db_path) as session:
+        rec = session.get(VerificationRun, run_id)
+        if not rec or rec.status != "RUNNING" or rec.worker_id != worker_id:
+            return False
+        rec.heartbeat_at = current
+        rec.lease_expires_at = lease_expires
+        session.flush()
+        return True
+
+
+def recover_stale_verifications(*, db_path: str | Path | None = None, now: Any = None) -> int:
+    """Requeue RUNNING runs whose lease expired; fail exhausted attempts."""
+    current = now or _now()
+    recovered = 0
+    with db_session(db_path) as session:
+        rows = session.scalars(
+            select(VerificationRun).where(
+                VerificationRun.status == "RUNNING",
+                VerificationRun.lease_expires_at.isnot(None),
+                VerificationRun.lease_expires_at <= current,
+            )
+        ).all()
+        for rec in rows:
+            if (rec.attempt_count or 0) < (rec.max_attempts or 3):
+                rec.status = "QUEUED"
+                rec.worker_id = None
+                rec.lease_expires_at = None
+                rec.error_detail = "Lease expired; run requeued for retry."
+            else:
+                rec.status = "ERROR"
+                rec.completed_at = current
+                rec.lease_expires_at = None
+                rec.error_detail = "Worker lease expired and retry attempts exhausted."
+            recovered += 1
+    return recovered
+
+
+def execute_claimed_verification(
+    run: dict[str, Any],
+    *,
+    worker_id: str | None = None,
+    db_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Execute one already-claimed run (used by the dedicated worker)."""
+    with db_session(db_path) as session:
+        repo = session.get(Repository, run["repository_id"])
+        patch = session.get(CandidatePatch, run["candidate_patch_id"])
+        if not repo or not patch:
+            raise KeyError("Verification repository or patch not found")
+        repo_path = Path(repo.path)
+        patch_status = patch.status
+        patch_text = patch.patch_text or ""
+        patch_validation = patch.validation_json or {}
+        recorded_patch_sha = patch.patch_sha256 or ""
+    outcome = _execute(
+        run_id=run["id"],
+        repo_path=repo_path,
+        patch_status=patch_status,
+        patch_text=patch_text,
+        patch_validation=patch_validation,
+        check_name=run["check_name"],
+        mode=run["mode"],
+        recorded_patch_sha=recorded_patch_sha,
+    )
+    return _finish_run(run["id"], outcome, db_path=db_path)
+
+
+def drain_verifications(
+    worker_id: str,
+    *,
+    max_jobs: int = 10,
+    db_path: str | Path | None = None,
+) -> int:
+    """Claim and execute up to max_jobs queued runs (worker loop helper)."""
+    recover_stale_verifications(db_path=db_path)
+    done = 0
+    for _ in range(max(0, int(max_jobs))):
+        claimed = claim_next_verification(worker_id, db_path=db_path)
+        if not claimed:
+            break
+        execute_claimed_verification(claimed, worker_id=worker_id, db_path=db_path)
+        done += 1
+    return done
+
+
 def create_and_run_verification(
     repository_id: str,
     candidate_patch_id: str,
@@ -417,6 +604,10 @@ def _finish_run(run_id: str, outcome: dict[str, Any], db_path: str | Path | None
         run = session.get(VerificationRun, run_id)
         if not run:
             raise KeyError("Verification run not found")
+        # Idempotency guard: a terminal run is never overwritten by a late
+        # or duplicate worker completion.
+        if run.status in {"PASSED", "FAILED", "TIMED_OUT", "BLOCKED", "ERROR"} and run.completed_at is not None:
+            return _run_dict(run)
         run.status = outcome.get("status") or "ERROR"
         run.runner_kind = outcome.get("runner_kind") or "not_run"
         run.isolation_level = outcome.get("isolation_level") or "none"
@@ -435,6 +626,7 @@ def _finish_run(run_id: str, outcome: dict[str, Any], db_path: str | Path | None
         env.update(outcome.get("environment") or {})
         env["final_status"] = run.status
         run.environment_json = env
+        run.lease_expires_at = None
         session.flush()
         data = _run_dict(run)
     try:
@@ -504,6 +696,11 @@ def _run_dict(r: VerificationRun) -> dict[str, Any]:
         "completed_at": _dt(r.completed_at),
         "environment": r.environment_json or {},
         "triggered_by_user_id": r.triggered_by_user_id,
+        "worker_id": r.worker_id,
+        "lease_expires_at": _dt(r.lease_expires_at),
+        "heartbeat_at": _dt(r.heartbeat_at),
+        "attempt_count": int(r.attempt_count or 0),
+        "max_attempts": int(r.max_attempts or 3),
         "created_at": _dt(r.created_at),
         "metadata": r.metadata_json or {},
         "note": "A PASSED result means only that this recorded check passed in this recorded environment; it does not prove the patch is bug-free or secure.",

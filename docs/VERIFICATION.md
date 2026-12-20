@@ -53,5 +53,19 @@ recorded apply validation failed are refused (`BLOCKED`).
   required before enabling untrusted public repositories.
 - No dependency installation inside verification environments (the Docker
   image must ship the tooling; the local backend uses the server venv).
-- Runs are synchronous in the API for this foundation milestone; queued
-  worker execution is a later continuous-maintenance concern.
+
+## Durable worker queue (0.6)
+
+- `POST .../verifications` validates the payload and enqueues a durable
+  `QUEUED` run (202, `executed: false`). Set
+  `PATCHPILOT_VERIFICATION_QUEUED_DEFAULT=false` for the legacy synchronous
+  behavior.
+- The dedicated verification worker (`core/verification_worker.py`, started
+  by `scripts/verification_worker.py`) claims runs atomically with a
+  conditional UPDATE, heartbeats a lease while executing, and requeues
+  expired leases (max attempts, then `ERROR`). Completion is idempotent:
+  terminal runs are never overwritten by late duplicates.
+- Worker health: `GET /api/workers/verification/health` (authenticated).
+- Env: `PATCHPILOT_VERIFICATION_WORKER_POLL_SECONDS`, `_LEASE_SECONDS`,
+  `_QUEUED_DEFAULT`, `PATCHPILOT_DISABLE_VERIFICATION_WORKER`.
+- Tests drain the queue explicitly (`get_verification_worker().drain()`).

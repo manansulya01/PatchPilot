@@ -106,12 +106,15 @@ def test_verification_refuses_symlink_escape(tmp_path, monkeypatch):
         monkeypatch.setattr(_P, "is_symlink", lambda self: _orig(self) or self.name == "escape_link.txt")
         repo_id, repo_dir, _patch = _setup(c, headers, tmp_path, symlink_outside=False)
         (repo_dir / "escape_link.txt").write_text("simulated link target\n", encoding="utf-8")
+    from core.verification_worker import get_verification_worker
+
     r = c.post(
         f"/api/repositories/{repo_id}/candidate-patches/cp-sbx/verifications",
         json={"check_name": "pytest", "mode": "patched"}, headers=headers,
     )
-    assert r.status_code == 201, r.text
-    run = r.json()
+    assert r.status_code == 202, r.text
+    get_verification_worker().drain(max_jobs=10)
+    run = c.get(f"/api/repositories/{repo_id}/verifications/{r.json()['id']}", headers=headers).json()
     assert run["status"] == "BLOCKED"
     assert "symbolic link" in run["error_detail"].lower()
     assert (repo_dir / "total.py").read_text(encoding="utf-8") == BUGGY
@@ -130,12 +133,15 @@ def test_verification_refuses_tampered_patch_text(tmp_path, monkeypatch):
         rec = session.get(CandidatePatch, "cp-sbx")
         rec.patch_text = rec.patch_text + "\n# tampered after generation\n"
 
+    from core.verification_worker import get_verification_worker
+
     r = c.post(
         f"/api/repositories/{repo_id}/candidate-patches/cp-sbx/verifications",
         json={"check_name": "pytest", "mode": "patched"}, headers=headers,
     )
-    assert r.status_code == 201, r.text
-    run = r.json()
+    assert r.status_code == 202, r.text
+    get_verification_worker().drain(max_jobs=10)
+    run = c.get(f"/api/repositories/{repo_id}/verifications/{r.json()['id']}", headers=headers).json()
     assert run["status"] == "BLOCKED"
     assert "hash" in run["error_detail"].lower()
 

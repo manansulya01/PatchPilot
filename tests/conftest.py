@@ -18,6 +18,8 @@ def _isolate_patchpilot_db(tmp_path, monkeypatch):
     monkeypatch.setenv("PATCHPILOT_SCAN_INLINE", "true")
     monkeypatch.setenv("PATCHPILOT_DISABLE_SCAN_WORKER", "true")
     monkeypatch.setenv("PATCHPILOT_DISABLE_WEBHOOK_WORKER", "true")
+    monkeypatch.setenv("PATCHPILOT_DISABLE_VERIFICATION_WORKER", "true")
+    # Tests drain queued verifications explicitly via the worker helpers.
     try:
         import core.config as cfg
         cfg.reset_settings_cache()

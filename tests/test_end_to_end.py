@@ -76,18 +76,24 @@ def test_full_lifecycle_end_to_end(tmp_path, monkeypatch):
         patch = patch_resp.json()
         assert (repo_dir / "requirements.txt").read_text(encoding="utf-8") == "requests==2.31.0\n"
 
-        baseline = c.post(
+        from core.verification_worker import get_verification_worker
+
+        baseline_resp = c.post(
             f"/api/repositories/{repo_id}/candidate-patches/{patch['id']}/verifications",
             json={"check_name": "pytest", "mode": "baseline"}, headers=headers,
         )
-        assert baseline.status_code == 201, baseline.text
+        assert baseline_resp.status_code == 202, baseline_resp.text
+        get_verification_worker().drain(max_jobs=10)
+        baseline = c.get(f"/api/repositories/{repo_id}/verifications/{baseline_resp.json()['id']}", headers=headers)
         assert baseline.json()["status"] == "FAILED"
 
-        patched = c.post(
+        patched_resp = c.post(
             f"/api/repositories/{repo_id}/candidate-patches/{patch['id']}/verifications",
             json={"check_name": "pytest", "mode": "patched"}, headers=headers,
         )
-        assert patched.status_code == 201, patched.text
+        assert patched_resp.status_code == 202, patched_resp.text
+        get_verification_worker().drain(max_jobs=10)
+        patched = c.get(f"/api/repositories/{repo_id}/verifications/{patched_resp.json()['id']}", headers=headers)
         assert patched.json()["status"] == "PASSED"
 
         approval = c.post(
