@@ -244,14 +244,19 @@ def _live_inference_allowed() -> bool:
 
 
 def _connection_snapshot() -> dict:
+    from core.ai_providers import provider_info
+
     with _config_lock:
+        base_url = str(_config["base_url"])
+        key_present = bool(_config["api_key"])
         return {
-            "configured": bool(_config["base_url"] and _config["model"]),
-            "base_url": _config["base_url"],
-            "model": _config["model"],
-            "key_present": bool(_config["api_key"]),
+            "configured": bool(base_url and _config["model"]),
+            "base_url": base_url,
+            "model": str(_config["model"]),
+            "key_present": key_present,
             "runtime_config_allowed": os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() in {"1", "true", "yes"},
             "live_inference_allowed": _live_inference_allowed(),
+            "provider": provider_info(base_url, key_present=key_present),
         }
 
 

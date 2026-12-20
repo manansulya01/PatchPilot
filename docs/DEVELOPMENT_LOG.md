@@ -373,3 +373,16 @@
 - Test results: all touched suites pass; 1 pre-existing PG skip in SQLite runs.
 - Known limitations: per-process rate-limit state; Content-Length-only body cap; webhook replay = delivery-id dedupe; live GitHub/AI/Docker validation pending credentials/daemon (documented).
 - Next step: Phase B GitHub live-validation guide + expanded mocked coverage; Phase E AI provider registry + Ollama live validation.
+
+## 2026-12-20 - 0.5.0 Milestone V5.2 GitHub live-validation guide + AI provider registry/Ollama live validation
+
+- Date: 2026-12-20
+- Milestone: Phase B procedure + Phase E provider registry (toward 0.5.0 RC)
+- Implemented features:
+  - core/ai_providers.py: presets (ollama/openai/gemini/custom) with requires_key/discovery/local_first metadata + classify_provider; GET /api/config now includes provider info and presets (no secrets).
+  - docs/GITHUB_LIVE_VALIDATION.md: complete live procedure for App/OAuth/PAT/webhooks/lifecycle/PR with honest mocked-only status (no GitHub credentials in environment).
+  - docs/AI_PROVIDERS.md: provider matrix, roles, grounding/injection posture.
+- Tests executed: gated live Ollama suite (PATCHPILOT_LIVE_AI_VALIDATION=true, localhost:11434, local GGUF model) -> 2 passed (discovery+chat), 1 skipped (no paid endpoint configured); default run test_app+test_ai_providers+test_investigations -> 22 passed, 2 skipped.
+- Test results: Ollama live-validated locally; OpenAI/Gemini mocked only (keys present but not exercised without spend authorization).
+- Known limitations: GitHub live validation pending credentials; provider usage/cost metadata limited to model+latency already returned by analyze/config-test.
+- Next step: Phase C/D patch-engine + sandbox maturity (lockfile strategy in isolated env, docker argv hardening review), Phase G benchmarks, Phase J E2E lifecycle test.
