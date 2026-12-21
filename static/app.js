@@ -681,7 +681,7 @@ async function saveSettings(event) {
   const message = $("settings-message"); message.classList.remove("error");
   try {
     const data = await api("/api/config", {method:"POST", body: JSON.stringify({api_key: $("api-key").value || null, base_url: $("base-url").value.trim(), model: $("model-id").value.trim()})});
-    message.textContent = "Connection settings saved in server memory. Run a small live test to verify access.";
+    message.textContent = "AI connection saved for your account (encrypted at rest). Run a small live test to verify access.";
     $("api-key").value = ""; await refreshConfig(); toast("Connection settings saved.");
   } catch (error) { message.textContent = error.message; message.classList.add("error"); }
   finally { button.disabled = false; button.innerHTML = 'Save connection <span>→</span>'; }
@@ -699,7 +699,7 @@ async function testConnection() {
 async function clearSettings() {
   try {
     await api("/api/config", {method:"POST", body: JSON.stringify({clear: true})});
-    $("api-key").value = ""; $("model-id").value = ""; $("settings-message").textContent = "Connection cleared from server memory.";
+    $("api-key").value = ""; $("model-id").value = ""; $("settings-message").textContent = "Your saved AI connection was cleared.";
     await refreshConfig(); toast("Connection cleared.");
   } catch (error) { $("settings-message").textContent = error.message; $("settings-message").classList.add("error"); }
 }

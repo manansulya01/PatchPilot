@@ -77,7 +77,8 @@ def test_live_mode_requires_configuration():
 
 
 def test_config_never_returns_api_key():
-    response = client.post("/api/config", headers=_get_auth_headers(), json={
+    headers = _get_auth_headers()
+    response = client.post("/api/config", headers=headers, json={
         "api_key": "secret-example",
         "base_url": "https://api.example.ai/v1",
         "model": "example/model",
@@ -85,7 +86,7 @@ def test_config_never_returns_api_key():
     assert response.status_code == 200
     assert "api_key" not in response.json()
     assert "secret-example" not in response.text
-    assert client.get("/api/config", headers=_get_auth_headers()).json()["configured"] is True
+    assert client.get("/api/config", headers=headers).json()["configured"] is True
 
 
 def test_rejects_insecure_remote_base_url():

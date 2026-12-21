@@ -463,3 +463,17 @@
 - Test results: all green.
 - Known limitations: single DB-backed queue (no Redis needed; documented), worker execution still bounded by the sandbox backends, no cancellation endpoint yet (timeout + lease recovery cover stuck runs).
 - Next step: Milestone 2 per-user AI provider configuration.
+
+## 2026-12-21 - 0.6 Milestone 2: per-user AI provider configuration
+
+- Date: 2026-12-21
+- Implemented features:
+  - `ai_connections` table/migration `0013_ai_connections` (provider, label, base_url, model, encrypted api key, default flag, last test status).
+  - core/ai_config.py: owner-scoped CRUD, masked dicts (no key material), resolve_user_ai_config precedence = own saved connection > env-seeded server default > none (never another user's config), URL validation, key preservation/rotation.
+  - /api/config GET/POST, /api/config/test, /api/analyze live mode, and investigation explanation now resolve the authenticated user's config; server `_config` is env-seeded read-only default. New GET /api/ai/connections and DELETE /api/ai/connections/{id} (owner-scoped).
+  - Frontend copy updated: encrypted per-account storage instead of memory-only.
+  - Tests: tests/test_ai_config.py (cross-tenant isolation incl. analyze 503 for other user, delete denied 404, per-user clear, validation, key preservation/rotation, no key in responses, server-default fallback, test marks status).
+- Tests executed: test_ai_config (4) + test_app (17) = 21 passed; investigations/notifications/security (15 passed).
+- Test results: green; migr. chain verified 0012 -> 0013 by test_migrations in earlier batch.
+- Known limitations: one default connection per user is used for inference (list/delete supported); paid provider calls still require explicit authorization.
+- Next step: Milestone 4 distributed rate limiting (DB-backed shared limiter).

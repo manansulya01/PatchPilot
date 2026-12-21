@@ -284,7 +284,7 @@
   <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal">
       <div class="modal-head"><div><span class="eyebrow">AI PROVIDER</span><h2 id="settings-title">Connect a model</h2></div><button class="icon-button" id="close-settings" aria-label="Close settings">×</button></div>
-      <p class="modal-intro">Connect any OpenAI-compatible model API, including a hosted provider or a local model server. Credentials are held in server memory only and cleared when the server restarts.</p>
+      <p class="modal-intro">Connect any OpenAI-compatible model API, including a hosted provider or a local model server. Connections are stored per account with the API key encrypted at rest and are never returned by the API.</p>
       <form id="settings-form">
         <label for="api-key">API KEY <span class="muted-inline">Optional for local providers</span></label><input id="api-key" type="password" autocomplete="off" placeholder="Paste key here" />
         <label for="base-url">API BASE URL</label><input id="base-url" type="url" placeholder="https://your-provider.example/v1 or http://localhost:11434/v1" required />

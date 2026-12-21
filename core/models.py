@@ -338,6 +338,26 @@ class VerificationRun(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class AIConnection(Base):
+    __tablename__ = "ai_connections"
+    __table_args__ = (Index("idx_ai_connections_user_default", "user_id", "is_default"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32), default="custom")
+    label: Mapped[str] = mapped_column(String(120), default="")
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(32), default="active")
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_test_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class Approval(Base):
     __tablename__ = "approvals"
     __table_args__ = (Index("idx_approvals_repo_patch", "repository_id", "candidate_patch_id"),)

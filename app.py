@@ -254,21 +254,35 @@ def _live_inference_allowed() -> bool:
     return os.getenv("PATCHPILOT_ALLOW_LIVE_INFERENCE", "true").lower() in {"1", "true", "yes"}
 
 
-def _connection_snapshot() -> dict:
+def _server_default_config() -> dict:
+    with _config_lock:
+        return {"base_url": str(_config["base_url"]), "model": str(_config["model"]), "api_key": str(_config["api_key"])}
+
+
+def _connection_snapshot(user_id: str | None = None) -> dict:
+    from core.ai_config import resolve_user_ai_config
     from core.ai_providers import provider_info
 
-    with _config_lock:
-        base_url = str(_config["base_url"])
-        key_present = bool(_config["api_key"])
-        return {
-            "configured": bool(base_url and _config["model"]),
-            "base_url": base_url,
-            "model": str(_config["model"]),
-            "key_present": key_present,
-            "runtime_config_allowed": os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() in {"1", "true", "yes"},
-            "live_inference_allowed": _live_inference_allowed(),
-            "provider": provider_info(base_url, key_present=key_present),
-        }
+    resolved = resolve_user_ai_config(user_id, server_default=_server_default_config()) if user_id else {
+        "configured": bool(_config["base_url"] and _config["model"]),
+        "base_url": str(_config["base_url"]),
+        "model": str(_config["model"]),
+        "key_present": bool(_config["api_key"]),
+        "source": "server_default",
+        "connection_id": None,
+        "provider": None,
+    }
+    return {
+        "configured": bool(resolved["configured"]),
+        "base_url": resolved["base_url"],
+        "model": resolved["model"],
+        "key_present": bool(resolved["key_present"]),
+        "source": resolved.get("source"),
+        "connection_id": resolved.get("connection_id"),
+        "runtime_config_allowed": os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() in {"1", "true", "yes"},
+        "live_inference_allowed": _live_inference_allowed(),
+        "provider": provider_info(str(resolved["base_url"]), key_present=bool(resolved["key_present"])),
+    }
 
 
 def _bearer_token(request: Request) -> str | None:
@@ -318,7 +332,7 @@ def ready():
 
 @app.get("/api/config", tags=["system"])
 def get_config(user: dict = Depends(get_current_user)):
-    return _connection_snapshot()
+    return _connection_snapshot(user["id"])
 
 
 @app.post("/api/config/test", tags=["system"])
@@ -327,13 +341,14 @@ def test_connection(user: dict = Depends(get_current_user)):
         raise HTTPException(403, "Live model requests are disabled on this deployment.")
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
         raise HTTPException(403, "Interactive connection tests are disabled on this deployment.")
-    snapshot = _connection_snapshot()
-    with _config_lock:
-        api_key = str(_config["api_key"])
-        base_url = str(_config["base_url"])
-        model = str(_config["model"])
-    if not snapshot["configured"]:
+    from core.ai_config import mark_connection_tested, resolve_user_ai_config
+
+    resolved = resolve_user_ai_config(user["id"], server_default=_server_default_config())
+    if not resolved["configured"]:
         raise HTTPException(503, "Configure an API base URL and model ID before testing the connection.")
+    api_key = str(resolved.get("api_key") or "")
+    base_url = str(resolved["base_url"])
+    model = str(resolved["model"])
     started = time.monotonic()
     try:
         client = OpenAI(api_key=api_key or "local-no-key", base_url=base_url, timeout=25.0, max_retries=0)
@@ -347,15 +362,19 @@ def test_connection(user: dict = Depends(get_current_user)):
             max_tokens=24,
         )
         content = (response.choices[0].message.content or "").strip()
+        mark_connection_tested(user["id"], resolved.get("connection_id"), "ok")
         return {
             "ok": True,
             "model": response.model or model,
+            "provider": resolved.get("provider"),
+            "source": resolved.get("source"),
             "latency_ms": round((time.monotonic() - started) * 1000),
             "response_preview": content[:120],
             "tested_at": datetime.now(timezone.utc).isoformat(),
             "note": "This confirms one live completion request, not model correctness or benchmark performance.",
         }
     except Exception as exc:
+        mark_connection_tested(user["id"], resolved.get("connection_id"), "failed")
         raise HTTPException(502, f"Model connection test failed ({type(exc).__name__}). Check the endpoint, model ID, and provider access.") from None
 
 
@@ -365,28 +384,33 @@ def test_connection(user: dict = Depends(get_current_user)):
 def set_config(settings: ConnectionSettings, user: dict = Depends(get_current_user)):
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
         raise HTTPException(403, "Runtime connection changes are disabled on this deployment. Configure credentials through the private server environment instead.")
-    with _config_lock:
-        if settings.clear:
-            _config["api_key"] = ""
-            _config["model"] = ""
-            return {"ok": True, "message": "Connection cleared.", **_connection_snapshot()}
+    from core.ai_config import clear_user_ai_connections, save_user_ai_connection
 
-        key = settings.api_key.get_secret_value().strip() if settings.api_key else str(_config["api_key"])
-        base_url = settings.base_url.strip().rstrip("/")
-        model = settings.model.strip()
+    if settings.clear:
+        cleared = clear_user_ai_connections(user["id"])
+        return {"ok": True, "message": f"Your AI connection was cleared ({cleared} record(s)).", **_connection_snapshot(user["id"])}
+    key = settings.api_key.get_secret_value().strip() if settings.api_key else None
+    try:
+        saved = save_user_ai_connection(user["id"], base_url=settings.base_url, model=settings.model, api_key=key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"ok": True, "message": "AI connection saved for your account (encrypted at rest).", "connection": saved, **_connection_snapshot(user["id"])}
 
-        parsed_url = urlsplit(base_url)
-        host = (parsed_url.hostname or "").lower()
-        is_secure_remote = parsed_url.scheme == "https" and bool(host)
-        is_local_loopback = parsed_url.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}
-        if parsed_url.username or parsed_url.password or not (is_secure_remote or is_local_loopback):
-            raise HTTPException(400, "Use an HTTPS API endpoint; HTTP is allowed only for localhost loopback development.")
-        if not model:
-            raise HTTPException(400, "Enter the model ID exposed by your provider.")
 
-        _config.update(api_key=key, base_url=base_url, model=model)
+@app.get("/api/ai/connections", tags=["system"])
+def ai_connections_list(user: dict = Depends(get_current_user)):
+    from core.ai_config import list_ai_connections
 
-    return {"ok": True, "message": "Connection settings stored in memory.", **_connection_snapshot()}
+    return {"items": list_ai_connections(user["id"])}
+
+
+@app.delete("/api/ai/connections/{connection_id}", tags=["system"])
+def ai_connection_delete(connection_id: str, user: dict = Depends(get_current_user)):
+    from core.ai_config import delete_user_ai_connection
+
+    if not delete_user_ai_connection(user["id"], connection_id):
+        raise HTTPException(404, "AI connection not found.")
+    return {"ok": True, "deleted": connection_id}
 
 
 def _provenance(req: BugRequest, mode: str, model: str, patch: str, challenge_status: str) -> dict:
@@ -491,13 +515,14 @@ def analyze(req: BugRequest, user: dict = Depends(get_current_user)):
     if not _live_inference_allowed():
         raise HTTPException(403, "Live model requests are disabled on this deployment. Demo mode remains available.")
 
-    snapshot = _connection_snapshot()
-    with _config_lock:
-        api_key = str(_config["api_key"])
-        base_url = str(_config["base_url"])
-        model = str(_config["model"])
+    from core.ai_config import resolve_user_ai_config
 
-    if not snapshot["configured"]:
+    resolved = resolve_user_ai_config(user["id"], server_default=_server_default_config())
+    api_key = str(resolved.get("api_key") or "")
+    base_url = str(resolved["base_url"])
+    model = str(resolved["model"])
+
+    if not resolved["configured"]:
         raise HTTPException(
             503,
             "Live model is not configured. Open Model connection and provide a compatible API endpoint and model ID, or switch to Demo mode.",
@@ -971,13 +996,14 @@ def investigation_explanation(repo_id: str, investigation_id: str, user: dict = 
         raise HTTPException(404, "Investigation not found.")
     if not _live_inference_allowed():
         raise HTTPException(403, "Live AI explanations are disabled on this deployment. The collected investigation evidence remains authoritative.")
-    snapshot = _connection_snapshot()
-    with _config_lock:
-        api_key = str(_config["api_key"])
-        base_url = str(_config["base_url"])
-        model = str(_config["model"])
-    if not snapshot["configured"]:
+    from core.ai_config import resolve_user_ai_config
+
+    resolved = resolve_user_ai_config(user["id"], server_default=_server_default_config())
+    if not resolved["configured"]:
         raise HTTPException(503, "No live model is configured. AI explanations require a configured model connection; the collected evidence can still be reviewed directly.")
+    api_key = str(resolved.get("api_key") or "")
+    base_url = str(resolved["base_url"])
+    model = str(resolved["model"])
     evidence_payload = json.dumps(
         {
             "summary": str(inv.get("summary") or ""),
