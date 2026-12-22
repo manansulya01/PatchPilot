@@ -70,6 +70,11 @@ class Settings:
     github_api_base: str
     github_api_timeout_seconds: float = 20.0
     max_request_body_bytes: int = 1_048_576
+    rate_limit_backend: str = "auto"
+    ai_request_rate_limit_per_minute: int = 30
+    webhook_rate_limit_per_minute: int = 600
+    max_active_scans_per_repository: int = 3
+    max_active_verifications_per_patch: int = 5
     register_rate_limit_window_seconds: int = 300
     register_rate_limit_max_attempts: int = 10
     verification_timeout_seconds: int = 120
@@ -115,6 +120,11 @@ def load_settings() -> Settings:
         github_api_base=os.getenv("PATCHPILOT_GITHUB_API_BASE", "https://api.github.com").rstrip("/"),
         github_api_timeout_seconds=_env_float("PATCHPILOT_GITHUB_API_TIMEOUT_SECONDS", 20.0, minimum=1.0, maximum=120.0),
         max_request_body_bytes=_env_int("PATCHPILOT_MAX_REQUEST_BODY_BYTES", 1_048_576, minimum=1024, maximum=50_000_000),
+        rate_limit_backend=os.getenv("PATCHPILOT_RATE_LIMIT_BACKEND", "auto").strip().lower(),
+        ai_request_rate_limit_per_minute=_env_int("PATCHPILOT_AI_RATE_LIMIT_PER_MINUTE", 30, minimum=1, maximum=1000),
+        webhook_rate_limit_per_minute=_env_int("PATCHPILOT_WEBHOOK_RATE_LIMIT_PER_MINUTE", 600, minimum=1, maximum=100000),
+        max_active_scans_per_repository=_env_int("PATCHPILOT_MAX_ACTIVE_SCANS_PER_REPOSITORY", 3, minimum=1, maximum=100),
+        max_active_verifications_per_patch=_env_int("PATCHPILOT_MAX_ACTIVE_VERIFICATIONS_PER_PATCH", 5, minimum=1, maximum=100),
         register_rate_limit_window_seconds=_env_int("PATCHPILOT_REGISTER_RATE_WINDOW_SECONDS", 300, minimum=10, maximum=3600),
         register_rate_limit_max_attempts=_env_int("PATCHPILOT_REGISTER_RATE_MAX_ATTEMPTS", 10, minimum=1, maximum=100),
         verification_timeout_seconds=_env_int("PATCHPILOT_VERIFICATION_TIMEOUT_SECONDS", 120, minimum=1, maximum=600),

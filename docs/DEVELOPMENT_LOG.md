@@ -477,3 +477,16 @@
 - Test results: green; migr. chain verified 0012 -> 0013 by test_migrations in earlier batch.
 - Known limitations: one default connection per user is used for inference (list/delete supported); paid provider calls still require explicit authorization.
 - Next step: Milestone 4 distributed rate limiting (DB-backed shared limiter).
+
+## 2026-12-21 - 0.6 Milestone 4: shared (database-backed) rate limiting
+
+- Date: 2026-12-21
+- Implemented features:
+  - `rate_limit_counters` table/migration `0014_rate_limits`; core/rate_limit.py with atomic fixed-window upserts (SQLite/PostgreSQL), memory backend, and fail-safe fallback to memory (never silently disabled) if the DB backend errors.
+  - Existing login/registration limiters now use the shared backend; new per-user limits for live analyze/explanation (30/min default) and connection tests (10/min); per-IP webhook limit (600/min default); active-scan (3) and active-verification (5) queue caps returning 429.
+  - docs/RATE_LIMITING.md (backends, table of limits, deployment notes, why Redis is not needed yet).
+  - Tests: tests/test_rate_limiting.py (9 passed: DB/memory enforcement, fallback still limits, window rollover, 10-thread concurrency exactly N, scan/verification caps, webhook limit, per-user AI limit with retry guidance).
+- Tests executed: test_rate_limiting (9), test_app+security+github+milestone4 (48) green; compile checks.
+- Test results: green.
+- Known limitations: counters rely on DB availability (documented fallback); Redis deliberately not introduced.
+- Next step: Milestone 5 safe lockfile regeneration.

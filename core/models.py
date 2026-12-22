@@ -358,6 +358,16 @@ class AIConnection(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class RateLimitCounter(Base):
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (Index("idx_rate_limit_window", "window_start"),)
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    window_start: Mapped[int] = mapped_column(Integer, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class Approval(Base):
     __tablename__ = "approvals"
     __table_args__ = (Index("idx_approvals_repo_patch", "repository_id", "candidate_patch_id"),)

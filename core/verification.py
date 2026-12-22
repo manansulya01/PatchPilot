@@ -662,6 +662,18 @@ def list_verifications(
         return {"total": total, "limit": limit, "offset": offset, "items": [_run_dict(r) for r in rows]}
 
 
+def count_active_verifications(candidate_patch_id: str, db_path: str | Path | None = None) -> int:
+    from sqlalchemy import func as _func
+
+    with db_session(db_path) as session:
+        return int(session.scalar(
+            select(_func.count()).select_from(VerificationRun).where(
+                VerificationRun.candidate_patch_id == candidate_patch_id,
+                VerificationRun.status.in_(["QUEUED", "RUNNING"]),
+            )
+        ) or 0)
+
+
 def get_verification(repository_id: str, run_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
     with db_session(db_path) as session:
         rec = session.get(VerificationRun, run_id)

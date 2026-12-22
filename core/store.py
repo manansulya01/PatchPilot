@@ -151,27 +151,16 @@ def revoke_user_sessions(user_id: str, db_path: str | Path | None = None) -> int
 
 
 def check_login_rate_limit(key: str) -> None:
+    from .rate_limit import check_limit
+
     settings = get_settings()
-    now = _now()
-    window = timedelta(seconds=settings.login_rate_limit_window_seconds)
-    cutoff = now - window
-    attempts = [t for t in _LOGIN_ATTEMPTS.get(key, []) if t > cutoff]
-    if len(attempts) >= settings.login_rate_limit_max_attempts:
-        raise PermissionError("Too many login attempts. Try again later.")
-    attempts.append(now)
-    _LOGIN_ATTEMPTS[key] = attempts
+    check_limit(key, settings.login_rate_limit_window_seconds, settings.login_rate_limit_max_attempts, "Too many login attempts. Try again later.")
 
 
 def check_rate_limit_key(key: str, window_seconds: int, max_attempts: int, message: str = "Too many attempts. Try again later.") -> None:
-    now = _now()
-    cutoff = now - timedelta(seconds=max(1, int(window_seconds)))
-    attempts = [t for t in _LOGIN_ATTEMPTS.get(key, []) if t > cutoff]
-    attempts = attempts[-max(0, int(max_attempts) + 5):]
-    if len(attempts) >= max(1, int(max_attempts)):
-        _LOGIN_ATTEMPTS[key] = attempts
-        raise PermissionError(message)
-    attempts.append(now)
-    _LOGIN_ATTEMPTS[key] = attempts
+    from .rate_limit import check_limit
+
+    check_limit(key, window_seconds, max_attempts, message)
 
 
 def clear_login_rate_limit(key: str) -> None:
@@ -180,6 +169,12 @@ def clear_login_rate_limit(key: str) -> None:
 
 def reset_login_rate_limits_for_tests() -> None:
     _LOGIN_ATTEMPTS.clear()
+    try:
+        from .rate_limit import reset_limits_for_tests
+
+        reset_limits_for_tests()
+    except Exception:
+        pass
 
 
 def _user_dict(user: User) -> dict[str, Any]:
@@ -650,6 +645,15 @@ def get_dashboard_summary(owner_id: str | None = None, db_path: str | Path | Non
         }
 
 # --- Durable scan jobs ---
+
+
+def count_active_scans(repository_id: str, db_path: str | Path | None = None) -> int:
+    with db_session(db_path) as session:
+        return int(session.scalar(
+            select(func.count()).select_from(Scan).where(
+                Scan.repository_id == repository_id, Scan.status.in_(["QUEUED", "RUNNING"])
+            )
+        ) or 0)
 
 
 def claim_next_queued_scan(worker_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:

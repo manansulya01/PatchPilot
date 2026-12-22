@@ -296,6 +296,15 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+def _enforce_rate_limit(key: str, limit: int, window_seconds: int = 60, message: str = "Too many requests. Try again later.") -> None:
+    try:
+        check_rate_limit_key(key, window_seconds, limit, message)
+    except PermissionError as exc:
+        retry = getattr(exc, "retry_after_seconds", None)
+        detail = str(exc) + (f" Retry after approximately {retry} seconds." if retry else "")
+        raise HTTPException(429, detail) from None
+
+
 def get_current_user(request: Request) -> dict:
     token = _bearer_token(request)
     user = get_user_by_token(token) if token else None
@@ -341,6 +350,7 @@ def test_connection(user: dict = Depends(get_current_user)):
         raise HTTPException(403, "Live model requests are disabled on this deployment.")
     if os.getenv("PATCHPILOT_ALLOW_RUNTIME_CONFIG", "true").lower() not in {"1", "true", "yes"}:
         raise HTTPException(403, "Interactive connection tests are disabled on this deployment.")
+    _enforce_rate_limit(f"config-test:{user['id']}", 10, 60, "Too many connection tests. Try again later.")
     from core.ai_config import mark_connection_tested, resolve_user_ai_config
 
     resolved = resolve_user_ai_config(user["id"], server_default=_server_default_config())
@@ -514,6 +524,7 @@ def analyze(req: BugRequest, user: dict = Depends(get_current_user)):
         return _demo_result(req)
     if not _live_inference_allowed():
         raise HTTPException(403, "Live model requests are disabled on this deployment. Demo mode remains available.")
+    _enforce_rate_limit(f"analyze:{user['id']}", get_settings().ai_request_rate_limit_per_minute, 60, "Too many AI requests. Try again later.")
 
     from core.ai_config import resolve_user_ai_config
 
@@ -840,6 +851,11 @@ def repositories_scan(repo_id: str, req: ScanRequest, request: Request, user: di
     repo = get_repository(repo_id, owner_id=user["id"])
     if not repo:
         raise HTTPException(404, "Repository not found.")
+    from core.store import count_active_scans
+
+    active = count_active_scans(repo_id)
+    if active >= get_settings().max_active_scans_per_repository:
+        raise HTTPException(429, f"Repository already has {active} queued or running scan(s); wait for them to finish before starting another.")
     scan = create_scan(repo_id, requested_by_user_id=user["id"], params={"check_updates": req.check_updates, "max_update_checks": req.max_update_checks})
     record_audit_event("scan.queued", "scan", scan["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id})
     inline = os.getenv("PATCHPILOT_SCAN_INLINE", "false").lower() in {"1", "true", "yes"}
@@ -996,6 +1012,7 @@ def investigation_explanation(repo_id: str, investigation_id: str, user: dict = 
         raise HTTPException(404, "Investigation not found.")
     if not _live_inference_allowed():
         raise HTTPException(403, "Live AI explanations are disabled on this deployment. The collected investigation evidence remains authoritative.")
+    _enforce_rate_limit(f"explain:{user['id']}", get_settings().ai_request_rate_limit_per_minute, 60, "Too many AI requests. Try again later.")
     from core.ai_config import resolve_user_ai_config
 
     resolved = resolve_user_ai_config(user["id"], server_default=_server_default_config())
@@ -1183,6 +1200,12 @@ def verification_create(repo_id: str, patch_id: str, req: VerificationCreateRequ
     check_name = req.check_name if req else "pytest"
     mode = req.mode if req else "patched"
     queued_default = get_settings().verification_queued_default
+    if queued_default:
+        from core.verification import count_active_verifications
+
+        active = count_active_verifications(patch_id)
+        if active >= get_settings().max_active_verifications_per_patch:
+            raise HTTPException(429, f"Candidate patch already has {active} queued or running verification(s); wait for them to finish.")
     try:
         if queued_default:
             run = enqueue_verification(repo_id, patch_id, check_name=check_name, mode=mode, user_id=user["id"])
@@ -1713,6 +1736,12 @@ async def github_webhook(request: Request):
     delivery_id = request.headers.get("X-GitHub-Delivery", "")
     if not delivery_id:
         raise HTTPException(400, "Missing X-GitHub-Delivery header.")
+    _enforce_rate_limit(
+        f"github-webhook:{_client_ip(request) or 'unknown'}",
+        get_settings().webhook_rate_limit_per_minute,
+        60,
+        "Too many webhook deliveries from this address. Try again later.",
+    )
     valid = verify_github_webhook_signature(raw, sig)
     try:
         payload = json.loads(raw.decode("utf-8")) if raw else {}
