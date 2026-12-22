@@ -458,6 +458,10 @@ def process_webhook_delivery(
                         get_scan_worker().wake()
                     except Exception:
                         pass
+        elif event == "workflow_run":
+            from .ci_monitoring import ingest_workflow_run_event
+
+            ingest_workflow_run_event(payload, db_path=db_path)
         elif event == "repository":
             action = str(payload.get("action") or "")
             repo = payload.get("repository") or {}

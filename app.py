@@ -51,6 +51,7 @@ from core.patches import CandidatePatchError, discard_candidate_patch, generate_
 from core.verification import create_and_run_verification, drain_verifications, enqueue_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.lockfiles import LockfileError, decide_lockfile_regeneration, get_lockfile_regeneration, list_lockfile_regenerations, regenerate_lockfile
+from core.ci_monitoring import attach_logs_to_failure, get_ci_failure, list_ci_failures, regression_history
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
 from core.pipeline import get_finding_pipeline
@@ -1528,6 +1529,51 @@ def lockfile_regeneration_decision(repo_id: str, regeneration_id: str, req: Lock
         raise HTTPException(404, "Lockfile regeneration not found.")
     record_audit_event(f"lockfile.{req.decision.strip().lower()}", "lockfile_regeneration", regeneration_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "status": rec["status"]})
     return rec
+
+
+# --- CI monitoring (Milestone 6, 0.6) ---
+
+
+@app.get("/api/repositories/{repo_id}/ci-failures", tags=["ci-monitoring"])
+def ci_failures_list(repo_id: str, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_ci_failures(repo_id, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/ci-failures/{failure_id}", tags=["ci-monitoring"])
+def ci_failure_get(repo_id: str, failure_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    record = get_ci_failure(repo_id, failure_id)
+    if not record:
+        raise HTTPException(404, "CI failure not found.")
+    return record
+
+
+@app.post("/api/repositories/{repo_id}/ci-failures/{failure_id}/logs", tags=["ci-monitoring"])
+def ci_failure_fetch_logs(repo_id: str, failure_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        record = attach_logs_to_failure(repo_id, failure_id, user["id"])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not record:
+        raise HTTPException(404, "CI failure not found.")
+    record_audit_event("ci_failure.logs_fetched", "ci_failure", failure_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "classification": record.get("classification"), "redacted": record.get("log_redacted")})
+    return record
+
+
+@app.get("/api/repositories/{repo_id}/ci-regressions", tags=["ci-monitoring"])
+def ci_regressions(repo_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return regression_history(repo_id)
 
 
 # --- GitHub integration (Milestone 5) ---

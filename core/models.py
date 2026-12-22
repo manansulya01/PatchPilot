@@ -399,6 +399,37 @@ class LockfileRegeneration(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class CIFailure(Base):
+    __tablename__ = "ci_failures"
+    __table_args__ = (
+        UniqueConstraint("github_repo_id", "run_id", "run_attempt", name="uq_ci_failure_run"),
+        Index("idx_ci_failures_repo_created", "repository_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str | None] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    github_repo_id: Mapped[str] = mapped_column(String(64), index=True)
+    github_full_name: Mapped[str] = mapped_column(String(512), default="")
+    workflow_name: Mapped[str] = mapped_column(String(255), default="")
+    run_id: Mapped[str] = mapped_column(String(64))
+    run_attempt: Mapped[int] = mapped_column(Integer, default=1)
+    head_branch: Mapped[str] = mapped_column(String(255), default="")
+    head_sha: Mapped[str] = mapped_column(String(128), default="", index=True)
+    conclusion: Mapped[str] = mapped_column(String(32), default="failure")
+    html_url: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(32), default="RECORDED", index=True)  # RECORDED|CORRELATED
+    classification: Mapped[str] = mapped_column(String(64), default="UNKNOWN")
+    classification_basis: Mapped[str] = mapped_column(String(32), default="inferred")  # confirmed|inferred
+    logs_fetched: Mapped[bool] = mapped_column(Boolean, default=False)
+    log_excerpt: Mapped[str] = mapped_column(Text, default="")
+    log_redacted: Mapped[bool] = mapped_column(Boolean, default=False)
+    related_finding_keys_json: Mapped[list] = mapped_column(JSON, default=list)
+    correlation_basis: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class Approval(Base):
     __tablename__ = "approvals"
     __table_args__ = (Index("idx_approvals_repo_patch", "repository_id", "candidate_patch_id"),)

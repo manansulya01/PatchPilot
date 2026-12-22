@@ -505,3 +505,17 @@
 - Test results: green.
 - Known limitations: docker lockfile backend not implemented; approved diff not auto-applied; network resolutions refused by default.
 - Next step: Milestone 6 CI failure ingestion + regression monitoring.
+
+## 2026-12-21 - 0.6 Milestone 6: CI failure ingestion and regression monitoring
+
+- Date: 2026-12-21
+- Implemented features:
+  - `ci_failures` table/migration `0016_ci_failures` (unique run/attempt, owner-scoped via repo link).
+  - core/ci_monitoring.py: workflow_run webhook ingestion (failure/timed_out/startup_failure/action_required; success ignored; dedupe), inferred classification from redacted logs, correlation to findings by component mention, bounded+redacted log archive fetch (zip, 5MiB/8k), regression history grouping.
+  - Webhook processor handles `workflow_run` without any repository mutation; API endpoints list/get/fetch-logs/regressions (owner-scoped, audited).
+  - docs/CI_MONITORING.md with confirmed-vs-inferred semantics and validation status.
+  - Tests: tests/test_ci_monitoring.py (5 passed: ingest/dedupe/attempt-distinct/success-ignored/no-mutation/owner-scope, classification+redaction, bounded redacted correlated log attach via MockTransport, HTTP error handling, recurring regression grouping).
+- Tests executed: test_ci_monitoring (5); compile checks.
+- Test results: green.
+- Known limitations: live GitHub log fetch/webhook delivery pending credentials (MOCK-VALIDATED); correlation is a heuristic lead only.
+- Next step: Milestone 7 pilot readiness docs/fixtures; Milestone 8 security reassessment docs; Milestone 9 performance; Milestone 10 UX audit; final full validation.
