@@ -490,3 +490,18 @@
 - Test results: green.
 - Known limitations: counters rely on DB availability (documented fallback); Redis deliberately not introduced.
 - Next step: Milestone 5 safe lockfile regeneration.
+
+## 2026-12-21 - 0.6 Milestone 5: safe lockfile regeneration
+
+- Date: 2026-12-21
+- Implemented features:
+  - `lockfile_regenerations` table/migration `0015_lockfile_regenerations`; core/lockfiles.py registry for npm/pnpm/yarn/uv/poetry/pip-tools with fixed allowlisted argv, offline flags, version probes and per-ecosystem lockfile parsers + dependency diffing.
+  - Disposable-copy execution (patch SHA re-verified, symlink-safe copy), scrubbed env, timeout, bounded output, network disabled by default (env-gated; API can only narrow), local execution opt-in (PATCHPILOT_ALLOW_LOCAL_LOCKFILE).
+  - Unrelated dependency changes -> UNEXPECTED_CHANGES (not approvable); lockfile diff stored with SHA-256; approval/rejection endpoints (owner-scoped, audited).
+  - Windows shim resolution fix (npm.CMD) discovered by real-tool test.
+  - docs/LOCKFILE_REGENERATION.md with per-ecosystem status (npm TESTED real tool offline via file: dependency; uv PARTIAL; pnpm/yarn/poetry/pip-tools BLOCKED: tool absent here).
+  - Tests: tests/test_lockfile_regeneration.py (8 passed: parsers for all six ecosystems, diff/unexpected, generated+approval gate+idempotent decision, unexpected rejection 409, local-opt-in BLOCKED, discarded refused, owner scope, real npm offline regeneration).
+- Tests executed: lockfile suite (8), migrations chain via test setup; compile checks.
+- Test results: green.
+- Known limitations: docker lockfile backend not implemented; approved diff not auto-applied; network resolutions refused by default.
+- Next step: Milestone 6 CI failure ingestion + regression monitoring.

@@ -368,6 +368,37 @@ class RateLimitCounter(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class LockfileRegeneration(Base):
+    __tablename__ = "lockfile_regenerations"
+    __table_args__ = (Index("idx_lockfile_regen_patch", "repository_id", "candidate_patch_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repository_id: Mapped[str] = mapped_column(ForeignKey("repositories.id", ondelete="CASCADE"), index=True)
+    candidate_patch_id: Mapped[str] = mapped_column(ForeignKey("candidate_patches.id", ondelete="CASCADE"), index=True)
+    finding_key: Mapped[str] = mapped_column(String(128), index=True)
+    ecosystem: Mapped[str] = mapped_column(String(32), index=True)
+    manager_tool: Mapped[str] = mapped_column(String(64), default="")
+    tool_version: Mapped[str] = mapped_column(String(120), default="")
+    status: Mapped[str] = mapped_column(String(32), default="QUEUED", index=True)  # GENERATED|FAILED|BLOCKED|UNEXPECTED_CHANGES|TIMED_OUT|APPROVED|REJECTED
+    command_json: Mapped[list] = mapped_column(JSON, default=list)
+    exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    timed_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    stdout_text: Mapped[str] = mapped_column(Text, default="")
+    stderr_text: Mapped[str] = mapped_column(Text, default="")
+    network_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    lockfiles_json: Mapped[list] = mapped_column(JSON, default=list)
+    dependency_changes_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    unexpected_changes_json: Mapped[list] = mapped_column(JSON, default=list)
+    lockfile_patch_text: Mapped[str] = mapped_column(Text, default="")
+    lockfile_patch_sha256: Mapped[str] = mapped_column(String(64), default="")
+    error_detail: Mapped[str] = mapped_column(Text, default="")
+    created_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_by_user_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class Approval(Base):
     __tablename__ = "approvals"
     __table_args__ = (Index("idx_approvals_repo_patch", "repository_id", "candidate_patch_id"),)

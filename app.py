@@ -50,6 +50,7 @@ from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_p
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
 from core.verification import create_and_run_verification, drain_verifications, enqueue_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
+from core.lockfiles import LockfileError, decide_lockfile_regeneration, get_lockfile_regeneration, list_lockfile_regenerations, regenerate_lockfile
 from core.maintenance import get_scan_schedule, repository_health_trends, schedule_due_scans, set_scan_schedule
 from core.notifications import WEBHOOK_CLEAR, WEBHOOK_KEEP, dispatch_notification, dispatch_pending_notifications, get_maintenance_policy, list_notifications, set_maintenance_policy
 from core.pipeline import get_finding_pipeline
@@ -1459,6 +1460,74 @@ def notifications_dispatch_pending(repo_id: str, request: Request, user: dict = 
     record_audit_event("notification.dispatch_pending", "repository", repo_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"dispatched_for_repository": len(items)})
     return {"repository_id": repo_id, "dispatched": len(items), "items": items}
 
+
+
+# --- Lockfile regeneration (Milestone 5, 0.6) ---
+
+
+class LockfileRegenerationRequest(BaseModel):
+    ecosystem: str | None = Field(default=None, max_length=32)
+    allow_network: bool = False
+
+
+class LockfileDecisionRequest(BaseModel):
+    decision: str = Field(min_length=1, max_length=16)
+
+
+@app.post("/api/repositories/{repo_id}/candidate-patches/{patch_id}/lockfile-regenerations", status_code=201, tags=["lockfiles"])
+def lockfile_regeneration_create(repo_id: str, patch_id: str, req: LockfileRegenerationRequest | None = None, request: Request = None, user: dict = Depends(get_current_user)):  # type: ignore[assignment]
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        rec = regenerate_lockfile(
+            repo_id, patch_id,
+            user_id=user["id"],
+            ecosystem=(req.ecosystem if req else None),
+            network_override=(req.allow_network if req else False),
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except LockfileError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    record_audit_event("lockfile.regeneration", "lockfile_regeneration", rec["id"], actor_user_id=user["id"], ip_address=_client_ip(request) if request else None, detail={"repository_id": repo_id, "candidate_patch_id": patch_id, "ecosystem": rec["ecosystem"], "status": rec["status"], "patch_sha256": rec["lockfile_patch_sha256"]})
+    return rec
+
+
+@app.get("/api/repositories/{repo_id}/lockfile-regenerations", tags=["lockfiles"])
+def lockfile_regenerations_list(repo_id: str, candidate_patch_id: str | None = None, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    return list_lockfile_regenerations(repo_id, candidate_patch_id=candidate_patch_id, limit=limit, offset=offset)
+
+
+@app.get("/api/repositories/{repo_id}/lockfile-regenerations/{regeneration_id}", tags=["lockfiles"])
+def lockfile_regeneration_get(repo_id: str, regeneration_id: str, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    rec = get_lockfile_regeneration(repo_id, regeneration_id)
+    if not rec:
+        raise HTTPException(404, "Lockfile regeneration not found.")
+    return rec
+
+
+@app.post("/api/repositories/{repo_id}/lockfile-regenerations/{regeneration_id}/decision", tags=["lockfiles"])
+def lockfile_regeneration_decision(repo_id: str, regeneration_id: str, req: LockfileDecisionRequest, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        rec = decide_lockfile_regeneration(repo_id, regeneration_id, decision=req.decision, user_id=user["id"])
+    except LockfileError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not rec:
+        raise HTTPException(404, "Lockfile regeneration not found.")
+    record_audit_event(f"lockfile.{req.decision.strip().lower()}", "lockfile_regeneration", regeneration_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "status": rec["status"]})
+    return rec
 
 
 # --- GitHub integration (Milestone 5) ---
