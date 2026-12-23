@@ -4,3 +4,11 @@
 __pycache__
 .pytest_cache
 *.py[cod]
+data
+tests
+*.db
+*.sqlite
+*.sqlite3
+.patchpilot
+docs
+.github
