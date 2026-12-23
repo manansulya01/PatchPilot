@@ -603,3 +603,15 @@
 - Test results: suites green as recorded.
 - Known limitations: GitHub/PostgreSQL/Docker live validation BLOCKED in this environment; paid AI not exercised.
 - Next step: final full-suite regression sweep + CI verification + final report.
+
+## 2026-12-24 - 0.8 final qualification: audit, pilot, final security/release docs
+
+- Date: 2026-12-24
+- Baseline verified: HEAD e9013f2, clean, PR #5 OPEN/unmerged, main 3300cbd, CI 51337927405 green at SHA, no tags.
+- Implemented:
+  - FINAL_RELEASE_AUDIT (no open HIGH/CRITICAL; F-1 invalid-constraint gap FIXED with deterministic finding + test; F-2 version metadata aligned to 0.8.0), FINAL_PILOT_REPORT (fixtures RUN: 11 findings, 0 observed false positives, 0.11-0.21s), scripts/run_pilot_fixtures.py (isolated temp DB).
+  - FINAL_SECURITY_REVIEW/THREAT_MODEL/SECURITY_VALIDATION, POSTGRESQL_FINAL_VALIDATION (live 0012-0016 BLOCKED: Docker daemon unavailable; static PG DDL verified), GITHUB_FINAL_VALIDATION (BLOCKED: no credentials), LOCKFILE_SUPPORT_FINAL, FINAL_DEPLOYMENT_GUIDE, FINAL_BACKUP_RESTORE_VALIDATION (backup/restore test PASSED), RELEASE_READINESS (gate B LIMITED RELEASE READY), RELEASE_NOTES_DRAFT, UPGRADE_GUIDE, RELEASE_REPORT, KNOWN_LIMITATIONS.
+- Tests executed: findings engine (17 incl. new invalid-constraint test), backup restore (1 passed), pilot script (3 fixtures).
+- Test results: green.
+- Blocked: GitHub live, PostgreSQL 0012-0016 live, Docker sandbox revalidation (daemon down), paid AI.
+- Next step: final regression sweep + CI at exact SHA + grand report.
