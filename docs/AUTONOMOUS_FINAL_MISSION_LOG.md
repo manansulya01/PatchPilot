@@ -20,14 +20,14 @@
 | Workstream | Status |
 |---|---|
 | Baseline verification | DONE |
-| Security hardening (production key fail-safe) | IN PROGRESS |
-| XSS / innerHTML audit | PENDING |
+| Security hardening (production key fail-safe) | DONE (`0e08727`) |
+| XSS / innerHTML audit | DONE static tripwire test passes |
 | PostgreSQL live 0012–0016 | BLOCKED (no Docker daemon) |
 | GitHub live validation | BLOCKED (no credentials) |
 | Docker sandbox revalidation | BLOCKED (no daemon) |
-| Lockfile (uv real test) | PENDING |
-| Pilot package examples | PENDING |
-| Full regression + performance | PENDING |
-| Final handover | PENDING |
+| Lockfile (uv real test) | DONE uv real-tool TESTED |
+| Pilot package examples | DONE (`docs/PILOT_FINAL_PACKAGE.md`) |
+| Full regression + performance | DONE 223 passed, 4 skipped, 0 failed |
+| Final handover | DONE (`docs/PATCHPILOT_FINAL_HANDOVER.md`) |
 
 Evidence and commits are appended below as milestones complete.

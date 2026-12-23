@@ -629,3 +629,12 @@
 - Test results: green.
 - Known limitations: pnpm/yarn/Poetry/pip-tools tools absent (BLOCKED); Docker/PG/GitHub live validation BLOCKED in this environment.
 - Next step: pilot package examples; final regression sweep; handover.
+
+## 2026-12-26 - Final mission Milestone F2/F3: pilot package + full regression + handover
+
+- Date: 2026-12-26
+- Implemented: pilot runner now exercises scan -> investigation -> repair plan -> pipeline per fixture (all 201; stage repair_plan; config_review non-actionable with 1 blocker); docs/PILOT_FINAL_PACKAGE.md; docs/PATCHPILOT_FINAL_HANDOVER.md; mission log workstreams closed.
+- Tests executed: full sweep across all 35 test files in 6 batches.
+- Test results: 223 passed, 4 skipped (2 gated live-AI, 1 PostgreSQL-only, 1 OS symlink privilege), 0 failed.
+- Blocked (unchanged): GitHub live, PostgreSQL 0012-0016 live, Docker sandbox revalidation, paid AI, real pilot partners (docs/AUTONOMOUS_FINAL_BLOCKERS.md).
+- Release classification: B - Limited Release Ready (docs/PATCHPILOT_FINAL_HANDOVER.md).

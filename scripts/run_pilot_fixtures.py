@@ -86,10 +86,34 @@ def main() -> None:
 
             ScanWorker().drain(max_jobs=5)
         findings = c.get(f"/api/repositories/{repo['id']}/findings?limit=200", headers=headers).json()
+        items = findings.get("items", [])
+        investigation = plan = None
+        if items:
+            first_key = items[0]["finding_key"]
+            inv_resp = c.post(f"/api/repositories/{repo['id']}/findings/{first_key}/investigations", headers=headers)
+            plan_resp = c.post(f"/api/repositories/{repo['id']}/findings/{first_key}/repair-plans", json={}, headers=headers)
+            pipeline = c.get(f"/api/repositories/{repo['id']}/findings/{first_key}/pipeline", headers=headers).json()
+            investigation = {
+                "http": inv_resp.status_code,
+                "facts": len((inv_resp.json() or {}).get("facts") or []) if inv_resp.status_code == 201 else 0,
+                "unknowns": len((inv_resp.json() or {}).get("unknowns") or []) if inv_resp.status_code == 201 else 0,
+            }
+            plan = {
+                "http": plan_resp.status_code,
+                "strategy": (plan_resp.json() or {}).get("strategy") if plan_resp.status_code == 201 else None,
+                "actionable": (plan_resp.json() or {}).get("actionable") if plan_resp.status_code == 201 else None,
+                "blockers": len((plan_resp.json() or {}).get("blockers") or []) if plan_resp.status_code == 201 else None,
+            }
+            pipeline_stage = pipeline.get("current_stage")
+        else:
+            pipeline_stage = None
         results[name] = {
             "scan_http": scan_resp.status_code,
             "scan_seconds": round(elapsed, 2),
             "findings_total": findings.get("total"),
+            "investigation": investigation,
+            "repair_plan": plan,
+            "pipeline_stage": pipeline_stage,
             "by_category": sorted({f["category"] for f in findings.get("items", [])}),
             "by_severity": sorted({f["severity"] for f in findings.get("items", [])}),
             "sample": [(f["category"], f["title"][:80]) for f in findings.get("items", [])][:8],
