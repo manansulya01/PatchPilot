@@ -531,3 +531,14 @@
 - Test results: no broken controls; no broken requirements.
 - Known limitations: no penetration test; localStorage residual deferred; pilot not yet run with real partners.
 - Next step: Milestone 9 performance measurements; final full-suite validation + report.
+
+## 2026-12-21 - 0.6 Milestone 9: performance and reliability measurements
+
+- Date: 2026-12-21
+- Implemented features:
+  - Re-ran scripts/benchmark.py (scanner 2.87ms small / 5.92ms 200 deps+500-line module; API reads 27-33ms via TestClient) and measured verification-worker throughput (3 queued jobs drained in 1.05s, ~351ms/job, all PASSED, local_copy_subprocess).
+  - docs/PERFORMANCE.md 0.6 section with hardware, methodology, and explicit non-claims.
+- Tests executed: benchmark script; worker throughput probe; reliability behaviors covered earlier this cycle (lease recovery, exhausted attempts, idempotent completion, atomic claims, stale webhook recovery).
+- Test results: measurements recorded; no invented targets.
+- Known limitations: fixture-scale, single process, no load generator; not a scalability claim.
+- Next step: final full-suite validation in batches + PostgreSQL/Ollama re-checks, then final report.
