@@ -592,3 +592,14 @@
 - Test results: green.
 - Known limitations: correlation remains a heuristic lead; live GitHub logs BLOCKED on credentials.
 - Next step: Milestone 8 security reassessment docs 0.7; pilot + production-ops docs; final full validation.
+
+## 2026-12-23 - 0.7 Milestones 3/8/9/10 docs: external validation, security, pilot, operations
+
+- Date: 2026-12-23
+- Implemented features:
+  - docs/GITHUB_EXTERNAL_VALIDATION.md (BLOCKED live, mocked coverage listed), docs/SECURITY_REVIEW_0_7.md, docs/THREAT_MODEL_0_7.md, docs/SECURITY_VALIDATION_0_7.md.
+  - docs/PILOT_PROGRAM.md (fixture matrix, measurements to collect, no invented users), docs/PRODUCTION_DEPLOYMENT.md (topologies, recovery matrix, no HA claim), docs/BACKUP_AND_RESTORE.md (validated restore flow), docs/INCIDENT_RESPONSE.md, docs/UPGRADE_AND_ROLLBACK.md, docs/LOCKFILE_SUPPORT.md (npm TESTED; uv PARTIAL; others BLOCKED).
+- Tests executed: documentation-only milestone; referenced suites already executed this cycle (auth 7, queue 13, limits 25, CI 10, AI config 4, verification 7, lockfile 8, sandbox/E2E 3+1 skip). Backup/restore test re-run in final sweep.
+- Test results: suites green as recorded.
+- Known limitations: GitHub/PostgreSQL/Docker live validation BLOCKED in this environment; paid AI not exercised.
+- Next step: final full-suite regression sweep + CI verification + final report.
