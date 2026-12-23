@@ -99,6 +99,7 @@ def build_findings(
     findings.extend(_findings_from_unsupported(inventory, timestamp))
     findings.extend(_findings_from_lockfiles(inventory, timestamp))
     findings.extend(_findings_from_constraints(inventory, timestamp))
+    findings.extend(_findings_from_unparseable_constraints(inventory, timestamp))
     findings.extend(_findings_from_outdated(inventory, dependency_updates, timestamp))
     findings.extend(_findings_from_advisories(advisories or [], timestamp))
     findings.extend(_findings_from_test_config(inventory, timestamp))
@@ -377,6 +378,47 @@ def _findings_from_outdated(inventory: dict[str, Any], dependency_updates: dict[
             now=now,
             tags=["dependency", "maintenance"],
         ))
+    return findings
+
+
+def _findings_from_unparseable_constraints(inventory: dict[str, Any], now: str) -> list[Finding]:
+    """Flag manifest constraints that cannot be parsed (deterministic, offline).
+
+    Conservative: only plain Python specifier strings are checked; URLs, VCS
+    refs, extras and markers are left to Requirement's own grammar.
+    """
+    from packaging.requirements import InvalidRequirement, Requirement
+
+    findings: list[Finding] = []
+    for dep in inventory.get("dependencies", []) or []:
+        if str(dep.get("ecosystem")) != "python":
+            continue
+        name = str(dep.get("name") or "").strip()
+        declared = str(dep.get("declared_version") or "").strip()
+        if not name or not declared:
+            continue
+        if any(tok in declared for tok in ("://", "git+", "file:", "@")):
+            continue
+        try:
+            Requirement(f"{name}{declared}")
+        except InvalidRequirement:
+            source = str(dep.get("source") or "").split(" [")[0]
+            findings.append(_finding(
+                category=FindingCategory.INVALID_CONSTRAINT,
+                title=f"Unparseable dependency constraint: {name}",
+                description=f"The declared constraint '{declared}' for {name} cannot be parsed; dependency resolution and update checks are unreliable until it is corrected.",
+                affected_component=name,
+                ecosystem="python",
+                severity=FindingSeverity.MEDIUM,
+                confidence=FindingConfidence.HIGH,
+                evidence=[_evidence("manifest", source=source, detail=f"Declared constraint could not be parsed: {declared}", declared_version=declared)],
+                source_files=[source] if source else [],
+                explanation="Deterministic PEP 440/Requirement parsing rejected this constraint. No version was inferred.",
+                recommended_action=f"Correct the {name} constraint to a valid PEP 440 specifier, then rescan.",
+                id_parts=["invalid-constraint", name.lower(), declared, source],
+                now=now,
+                tags=["dependency", "manifest"],
+            ))
     return findings
 
 

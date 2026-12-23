@@ -73,6 +73,27 @@ def test_invalid_constraint_finding():
     assert any(e["source"] == "requirements.txt" for e in finding["evidence"])
 
 
+def test_unparseable_declared_constraint_finding():
+    inv = _inventory(dependencies=[
+        {"ecosystem": "python", "name": "flask", "declared_version": ">=unknown-version", "source": "requirements.txt"},
+        {"ecosystem": "python", "name": "requests", "declared_version": "==2.31.0", "source": "requirements.txt"},
+        {"ecosystem": "python", "name": "vcsdep", "declared_version": "@ git+https://example.com/x", "source": "requirements.txt"},
+        {"ecosystem": "node", "name": "left-pad", "declared_version": "not-a-range", "source": "package.json"},
+    ])
+    report = build_findings(inv, now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    invalid = [f for f in report["findings"] if f["category"] == "INVALID_CONSTRAINT"]
+    assert len(invalid) == 1
+    finding = invalid[0]
+    assert finding["affected_component"] == "flask"
+    assert finding["severity"] == "MEDIUM"
+    assert finding["confidence"] == "HIGH"
+    assert any("unknown-version" in (e.get("detail") or "") for e in finding["evidence"])
+    assert finding["source_files"] == ["requirements.txt"]
+    # Stable identity across runs with identical input.
+    again = build_findings(inv, now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert [f["finding_id"] for f in again["findings"] if f["category"] == "INVALID_CONSTRAINT"] == [finding["finding_id"]]
+
+
 def test_missing_lockfiles_reported_with_evidence():
     inv = _inventory(manifests=["package.json"], lockfiles=[], languages=["JavaScript"])
     report = build_findings(inv, now=datetime(2026, 1, 1, tzinfo=timezone.utc))

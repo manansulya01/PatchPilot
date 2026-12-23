@@ -2,6 +2,52 @@
 
 All notable changes to PatchPilot are documented here. Dates are UTC.
 
+## 0.8.0 — 2026-12-24 (release candidate)
+
+Final engineering and release-qualification cycle over the 0.6/0.7 work.
+No schema changes in this cycle: migrations remain `0001`–`0016`.
+
+### Verification workers
+
+- Verification execution is fully separated from the API: durable queue with
+  atomic lease claims, heartbeats, lease-expiry recovery, retry caps,
+  idempotent completion, cancellation (`QUEUED` only), worker health endpoint,
+  and a verification-only worker entrypoint. API queues by default (202).
+
+### Security
+
+- httpOnly cookie sessions (`SameSite=Strict`, `Secure` on HTTPS) with
+  double-submit CSRF for browser clients; Bearer tokens remain supported for
+  API clients. The SPA no longer uses `localStorage`.
+- Shared database-backed rate limiting (per-user, per-IP, AI, webhook, job
+  caps) with a fail-safe in-memory fallback that still limits.
+- Per-user AI provider credentials (encrypted, owner-scoped, masked).
+- Lockfile regeneration trust boundary: allowlisted argv, `--ignore-scripts`,
+  offline by default, disposable copies, unexpected-change rejection,
+  approval gate.
+
+### Maintenance engine
+
+- Unparseable manifest constraints now produce a deterministic
+  `INVALID_CONSTRAINT` finding (found during pilot fixtures).
+
+### Monitoring
+
+- CI workflow-failure ingestion with bounded redacted logs, inferred
+  classification/correlation, explicit evidence levels, and regression
+  history. CI never mutates repositories.
+
+### Validation and docs
+
+- Final audit, pilot fixture run, security reassessment, deployment/backup/
+  incident/upgrade guides, PostgreSQL and GitHub validation status.
+
+### Known limitations
+
+Live GitHub, newest PostgreSQL migrations, and Docker sandbox revalidation
+remain BLOCKED in the validation environment; see `docs/RELEASE_READINESS.md`
+and `docs/POSTGRESQL_FINAL_VALIDATION.md`.
+
 ## 0.5.0 — 2026-12-20 (release candidate)
 
 External validation, production hardening, security, scalability, and
