@@ -198,3 +198,124 @@ def test_regression_history_groups_recurring_failures(tmp_path, monkeypatch):
     assert data["total_failures"] == 2
     assert data["workflows"][0]["workflow_name"] == "Tests"
     assert data["workflows"][0]["recurring"] is True
+
+
+def test_malformed_event_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHPILOT_GITHUB_WEBHOOK_SECRET", "testsecret")
+    from core.config import reset_settings_cache
+    reset_settings_cache()
+    c = TestClient(app)
+    headers, user = _auth(c, "ci-malformed@example.com")
+    repo_id = _repo_with_link(c, headers, user, tmp_path, gh_id=9010, full_name="octocat/ci-malformed")
+
+    # Missing workflow_run entirely, and a non-failure conclusion.
+    r = _signed(c, {"action": "completed", "repository": {"id": 9010, "full_name": "octocat/ci-malformed"}}, "d-mal-1", "workflow_run")
+    assert r.status_code == 200
+    r = _signed(c, {"action": "requested", "workflow_run": {"id": 1, "conclusion": None}, "repository": {"id": 9010}}, "d-mal-2", "workflow_run")
+    assert r.status_code == 200
+    assert c.get(f"/api/repositories/{repo_id}/ci-failures", headers=headers).json()["total"] == 0
+
+
+def test_invalid_signature_rejected_for_workflow_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHPILOT_GITHUB_WEBHOOK_SECRET", "testsecret")
+    from core.config import reset_settings_cache
+    reset_settings_cache()
+    c = TestClient(app)
+    raw = json.dumps(_workflow_payload(1, 9011, "octocat/x")).encode()
+    r = c.post("/api/webhooks/github", content=raw, headers={
+        "X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "d-bad-sig",
+        "X-Hub-Signature-256": "sha256=deadbeef", "Content-Type": "application/json",
+    })
+    assert r.status_code == 401
+
+
+def test_truncated_log_is_bounded(tmp_path):
+    from core.ci_monitoring import fetch_run_logs
+
+    big_log = ("x" * 500 + "\n") * 400  # ~200 KB
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("job/step.log", big_log)
+
+    def handler(request):
+        return httpx.Response(200, content=buffer.getvalue())
+
+    result = fetch_run_logs("o/r", "9", "tok", transport=httpx.MockTransport(handler))
+    assert result["ok"] is True
+    assert len(result["log_text"]) <= 8000
+
+
+def test_logs_endpoint_without_token_is_409(tmp_path):
+    c = TestClient(app)
+    headers, user = _auth(c, "ci-nologin@example.com")
+    import tempfile
+    from pathlib import Path as _Path
+    repo_dir = _Path(tempfile.mkdtemp(prefix="pp-nolog-"))
+    (repo_dir / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    repo_id = c.post("/api/repositories", json={"name": "r", "path": str(repo_dir)}, headers=headers).json()["id"]
+    from core.db import db_session
+    from core.ci_monitoring import _dict
+    from core.models import CIFailure
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    with db_session() as session:
+        session.add(CIFailure(
+            id="ci-no-token", repository_id=repo_id, github_repo_id="9999",
+            github_full_name="octocat/no-token", workflow_name="Tests", run_id="5",
+            run_attempt=1, head_branch="main", head_sha="sha", conclusion="failure",
+            html_url="https://x/5", status="RECORDED", classification="UNKNOWN",
+            classification_basis="inferred", logs_fetched=False, log_excerpt="",
+            log_redacted=False, related_finding_keys_json=[], created_at=now, metadata_json={},
+        ))
+    r = c.post(f"/api/repositories/{repo_id}/ci-failures/ci-no-token/logs", headers=headers)
+    assert r.status_code == 409
+    assert "token" in r.json()["detail"].lower()
+
+
+def test_correlation_accuracy_positive_and_negative(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHPILOT_GITHUB_WEBHOOK_SECRET", "testsecret")
+    from core.config import reset_settings_cache
+    reset_settings_cache()
+    c = TestClient(app)
+    headers, user = _auth(c, "ci-corr@example.com")
+    repo_id = _repo_with_link(c, headers, user, tmp_path, gh_id=9012, full_name="octocat/ci-corr")
+
+    from core.db import db_session
+    from core.models import Finding
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    with db_session() as session:
+        session.add(Finding(
+            id="fnd-corr", repository_id=repo_id, finding_key="corr-finding",
+            category="OUTDATED_DEPENDENCY", title="t", description="d",
+            affected_component="flask", installed_version="2.0.0", target_version="3.0.0",
+            severity="HIGH", confidence="HIGH", evidence_json=[], source_files_json=[],
+            explanation="", recommended_action="", verification_status="NOT_RUN", status="OPEN",
+            advisory_ids_json=[], tags_json=[], raw_json={}, first_detected_at=now, last_detected_at=now,
+        ))
+
+    def ingest(run_id, delivery):
+        _signed(c, _workflow_payload(run_id, 9012, "octocat/ci-corr"), delivery, "workflow_run")
+        items = c.get(f"/api/repositories/{repo_id}/ci-failures", headers=headers).json()["items"]
+        return next(i for i in items if i["run_id"] == str(run_id))
+
+    def handler_for(log_text):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("job/step.log", log_text)
+        return lambda request: httpx.Response(200, content=buffer.getvalue())
+
+    positive = ingest(9001, "d-corr-1")
+    from core.ci_monitoring import attach_logs_to_failure
+    rec = attach_logs_to_failure(repo_id, positive["id"], user["id"], transport=httpx.MockTransport(handler_for("ImportError: cannot import flask\n")))
+    assert rec["related_finding_keys"] == ["corr-finding"]
+    assert rec["correlation_basis"] == "component_mention_in_log"
+    assert rec["confidence"]["root_cause"] == "HYPOTHESIS"
+    assert rec["evidence_levels"]["failure"] == "confirmed_github_fact"
+
+    negative = ingest(9002, "d-corr-2")
+    rec2 = attach_logs_to_failure(repo_id, negative["id"], user["id"], transport=httpx.MockTransport(handler_for("AssertionError: unrelated widget broke\n")))
+    assert rec2["related_finding_keys"] == []
+    assert rec2["confidence"]["correlation"] == "NONE"
+    assert rec2["confidence"]["failure_exists"] == "CONFIRMED"

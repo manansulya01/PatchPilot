@@ -581,3 +581,14 @@
 - Test results: green.
 - Known limitations: cross-origin SPA mode unsupported without SameSite=None redesign; XSS remains the CSRF/XSS residual (strict CSP).
 - Next step: Milestone 4 PostgreSQL revalidation (Docker retry), Milestone 7 CI intelligence tests, Milestone 8 security docs 0.7, pilot/ops docs, final validation.
+
+## 2026-12-23 - 0.7 Milestone 7: CI failure intelligence (evidence levels)
+
+- Date: 2026-12-23
+- Implemented features:
+  - CIFailure responses now expose derived confidence and evidence levels: failure existence CONFIRMED (GitHub fact), classification MEDIUM/LOW/NONE (inferred from redacted logs), correlation MEDIUM heuristic, root cause HYPOTHESIS only (never confirmed).
+  - Tests appended (tests/test_ci_monitoring.py, 10 passed): malformed events ignored, invalid signature 401, truncated 200KB log bounded to 8k, logs endpoint without token 409, correlation accuracy positive+negative with confidence/evidence assertions.
+- Tests executed: test_ci_monitoring (10 passed).
+- Test results: green.
+- Known limitations: correlation remains a heuristic lead; live GitHub logs BLOCKED on credentials.
+- Next step: Milestone 8 security reassessment docs 0.7; pilot + production-ops docs; final full validation.

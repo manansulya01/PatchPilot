@@ -296,6 +296,13 @@ def regression_history(repository_id: str, db_path: str | Path | None = None) ->
 
 
 def _dict(r: CIFailure) -> dict[str, Any]:
+    if r.logs_fetched and r.classification != "UNKNOWN":
+        classification_confidence = "MEDIUM"
+    elif r.logs_fetched:
+        classification_confidence = "LOW"
+    else:
+        classification_confidence = "NONE"
+    correlation_confidence = "MEDIUM" if (r.related_finding_keys_json or []) else "NONE"
     return {
         "id": r.id,
         "repository_id": r.repository_id,
@@ -317,6 +324,18 @@ def _dict(r: CIFailure) -> dict[str, Any]:
         "log_redacted": bool(r.log_redacted),
         "related_finding_keys": r.related_finding_keys_json or [],
         "correlation_basis": r.correlation_basis,
+        "confidence": {
+            "failure_exists": "CONFIRMED",
+            "classification": classification_confidence,
+            "correlation": correlation_confidence,
+            "root_cause": "HYPOTHESIS" if (r.related_finding_keys_json or []) else "UNKNOWN",
+        },
+        "evidence_levels": {
+            "failure": "confirmed_github_fact",
+            "classification": "inferred_from_redacted_log" if r.logs_fetched else "not_observed",
+            "correlation": "inferred_heuristic" if (r.related_finding_keys_json or []) else "none",
+            "root_cause": "hypothesis_requires_human_confirmation" if (r.related_finding_keys_json or []) else "unknown",
+        },
         "created_at": _dt(r.created_at),
         "metadata": r.metadata_json or {},
         "note": "Conclusion is a confirmed GitHub fact; classification and correlation are inferred from redacted logs and never modify repositories.",
