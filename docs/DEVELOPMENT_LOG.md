@@ -615,3 +615,17 @@
 - Test results: green.
 - Blocked: GitHub live, PostgreSQL 0012-0016 live, Docker sandbox revalidation (daemon down), paid AI.
 - Next step: final regression sweep + CI at exact SHA + grand report.
+
+## 2026-12-26 - Final mission Milestone F1: production key fail-safe, XSS tripwire, uv real-tool validation
+
+- Date: 2026-12-26
+- Baseline verified: HEAD 1ff8dd1, clean, PR #5 OPEN/unmerged, main 3300cbd, CI 51361418851 green at SHA, migration head 0016; Docker daemon unavailable; GitHub credentials absent; Ollama available.
+- Implemented:
+  - core/crypto.py: in PATCHPILOT_ENV=production without PATCHPILOT_TOKEN_ENCRYPTION_KEY, refuse to use the dev fallback key (RuntimeError); /api/ready now reports encryption_key missing (503) in production. Dev behavior unchanged.
+  - tests/test_frontend_xss_static.py: static innerHTML interpolation tripwire (all dynamic values escaped/numeric/static).
+  - uv lockfile ecosystem promoted to TESTED with the real tool: offline path-dependency fixture via the actual regenerate_lockfile path (GENERATED, local-pkg 1.0.0->1.1.0 diff, original lockfile untouched); test tightened to assert GENERATED strictly after it honestly exposed a malformed fixture (BLOCKED refusal worked as designed).
+  - docs/LOCKFILE_SUPPORT*.md updated (npm + uv real-tool tested; others BLOCKED).
+- Tests executed: test_security_hardening+test_observability+test_frontend_xss_static (11 passed); test_lockfile_regeneration (9 passed).
+- Test results: green.
+- Known limitations: pnpm/yarn/Poetry/pip-tools tools absent (BLOCKED); Docker/PG/GitHub live validation BLOCKED in this environment.
+- Next step: pilot package examples; final regression sweep; handover.

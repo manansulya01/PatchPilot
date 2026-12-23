@@ -26,6 +26,11 @@ def _get_fernet() -> Fernet:
     settings = get_settings()
     key = settings.token_encryption_key
     if not key:
+        if settings.app_env == "production":
+            # Never let a development fallback key become a production secret.
+            raise RuntimeError(
+                "PATCHPILOT_TOKEN_ENCRYPTION_KEY is required in production; refusing to use the development fallback key."
+            )
         # Dev fallback: stable per-db-path key file in data dir (not for production multi-node)
         p = Path("data/.patchpilot_key")
         if p.exists():

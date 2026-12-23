@@ -6,7 +6,7 @@ called supported; see `docs/LOCKFILE_REGENERATION.md` for the safety model.
 | Ecosystem | Tool in this env | Status | Notes |
 |---|---|---|---|
 | npm | npm 11.x | **TESTED (real tool)** | Offline regeneration with a local `file:` dependency; Windows `.CMD` shim resolved explicitly |
-| uv | uv 0.13.x | **PARTIAL** | Parsers/orchestration tested; real `uv lock` resolution not validated offline in this cycle |
+| uv | uv 0.13.x | **TESTED (real tool)** | Offline regeneration with a local path dependency: `uv.lock` rewritten, `local-pkg 1.0.0 → 1.1.0` diff validated, original untouched |
 | pnpm | absent | **BLOCKED** | Fixed allowlisted argv implemented; cannot be validated here |
 | yarn | absent | **BLOCKED** | Same |
 | Poetry | absent | **BLOCKED** | Same |

@@ -84,3 +84,40 @@ def test_notification_webhook_dns_rebinding_rejected(monkeypatch):
     assert result["status"] == "FAILED"
     assert "private" in result["error_detail"].lower()
     assert "could not be resolved" not in result["error_detail"].lower()
+
+
+def test_production_requires_encryption_key(monkeypatch):
+    from core.config import reset_settings_cache
+
+    monkeypatch.setenv("PATCHPILOT_ENV", "production")
+    monkeypatch.delenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY", raising=False)
+    reset_settings_cache()
+    try:
+        import pytest
+
+        from core.crypto import encrypt_secret
+
+        with pytest.raises(RuntimeError, match="ENCRYPTION_KEY"):
+            encrypt_secret("value")
+
+        ready = client.get("/api/ready")
+        assert ready.status_code == 503
+        assert ready.json()["error"]["details"]["checks"]["encryption_key"]["status"] == "missing"
+    finally:
+        monkeypatch.delenv("PATCHPILOT_ENV", raising=False)
+        reset_settings_cache()
+
+
+def test_development_still_allows_local_key_fallback(monkeypatch):
+    from core.config import reset_settings_cache
+
+    monkeypatch.delenv("PATCHPILOT_ENV", raising=False)
+    monkeypatch.delenv("PATCHPILOT_TOKEN_ENCRYPTION_KEY", raising=False)
+    reset_settings_cache()
+    try:
+        from core.crypto import decrypt_secret, encrypt_secret
+
+        token = encrypt_secret("dev-value")
+        assert decrypt_secret(token) == "dev-value"
+    finally:
+        reset_settings_cache()

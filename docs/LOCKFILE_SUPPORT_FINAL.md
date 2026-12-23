@@ -3,7 +3,7 @@
 | Ecosystem | Tool available | Status | Basis |
 |---|---|---|---|
 | npm | npm 11.x | **TESTED (real tool)** | Offline `file:` dependency regeneration: lockfile rewritten, diff hashed, unrelated changes rejected, approval gate, original untouched |
-| uv | uv 0.13.x | **PARTIAL** | Parsers/orchestration tested; real `uv lock` resolution not validated offline |
+| uv | uv 0.13.x | **TESTED (real tool)** | Offline path-dependency regeneration: `uv.lock` updated (`local-pkg 1.0.0 → 1.1.0`), change diff validated, original untouched |
 | pnpm | absent | **BLOCKED** | Fixed allowlisted argv implemented; no real-tool test possible here |
 | yarn | absent | **BLOCKED** | Same |
 | Poetry | absent | **BLOCKED** | Same |

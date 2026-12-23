@@ -10,6 +10,9 @@ from .models import Finding, Notification, PullRequest, Repository, Scan, Verifi
 
 
 def readiness(db_path: str | Path | None = None) -> dict[str, Any]:
+    from .config import get_settings
+
+    settings = get_settings()
     checks: dict[str, Any] = {}
     try:
         with db_session(db_path) as session:
@@ -36,7 +39,13 @@ def readiness(db_path: str | Path | None = None) -> dict[str, Any]:
         }
     except Exception as exc:
         checks["migrations"] = {"status": "error", "detail": type(exc).__name__}
-    ready = checks["database"]["status"] == "ok" and checks["migrations"]["status"] == "ok"
+    if settings.app_env == "production":
+        checks["encryption_key"] = {"status": "ok" if settings.token_encryption_key else "missing"}
+    ready = (
+        checks["database"]["status"] == "ok"
+        and checks["migrations"]["status"] == "ok"
+        and checks.get("encryption_key", {"status": "ok"})["status"] == "ok"
+    )
     return {"status": "ready" if ready else "not_ready", "checks": checks}
 
 

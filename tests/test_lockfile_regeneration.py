@@ -264,3 +264,61 @@ def test_real_npm_offline_regeneration(tmp_path, monkeypatch):
     if rec["status"] == "GENERATED":
         assert rec["tool_version"]
         assert any(entry["path"] == "package-lock.json" for entry in rec["lockfiles"])
+
+
+def test_real_uv_offline_regeneration(tmp_path, monkeypatch):
+    """Real uv run against a local path dependency (no network needed)."""
+    import shutil
+
+    if not shutil.which("uv"):
+        import pytest
+
+        pytest.skip("uv not installed")
+    monkeypatch.setenv("PATCHPILOT_ALLOW_LOCAL_LOCKFILE", "true")
+    monkeypatch.delenv("PATCHPILOT_LOCKFILE_ALLOW_NETWORK", raising=False)
+    c = TestClient(app)
+    headers, _ = _auth(c, "lfr-uv@example.com")
+
+    repo_dir = tmp_path / "uvrepo"
+    repo_dir.mkdir()
+    pkg = repo_dir / "local-pkg"
+    pkg.mkdir()
+    (pkg / "pyproject.toml").write_text('[project]\nname = "local-pkg"\nversion = "1.0.0"\nrequires-python = ">=3.10"\n', encoding="utf-8")
+    (repo_dir / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.1.0"\nrequires-python = ">=3.10"\ndependencies = ["local-pkg"]\n'
+        '\n[tool.uv.sources]\nlocal-pkg = { path = "./local-pkg" }\n',
+        encoding="utf-8",
+    )
+    (repo_dir / "README.md").write_text("old\n", encoding="utf-8")
+    initial = subprocess.run(["uv", "lock", "--offline"], cwd=repo_dir, capture_output=True, text=True, timeout=300)
+    if initial.returncode != 0 or not (repo_dir / "uv.lock").exists():
+        import pytest
+
+        pytest.skip("uv could not create an offline fixture lockfile: " + (initial.stderr or initial.stdout)[-200:])
+    original_lock = (repo_dir / "uv.lock").read_text(encoding="utf-8")
+
+    repo_id = c.post("/api/repositories", json={"name": "uv", "path": str(repo_dir)}, headers=headers).json()["id"]
+    from core.db import db_session
+    from core.models import CandidatePatch
+
+    now = datetime.now(timezone.utc)
+    patch_text = "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+fixture\n"
+    with db_session() as session:
+        session.add(CandidatePatch(
+            id="cp-uv", repository_id=repo_id, repair_plan_id="plan-uv", finding_id=None,
+            finding_key="uv-finding", status="GENERATED", component="local-pkg",
+            installed_version="1.0.0", target_version="1.1.0",
+            patch_text=patch_text, patch_sha256=hashlib.sha256(patch_text.encode()).hexdigest(),
+            changed_files_json=["README.md"], validation_json={},
+            created_by_user_id=None, created_at=now, metadata_json={},
+        ))
+    (pkg / "pyproject.toml").write_text('[project]\nname = "local-pkg"\nversion = "1.1.0"\nrequires-python = ">=3.10"\n', encoding="utf-8")
+
+    from core.lockfiles import regenerate_lockfile
+
+    rec = regenerate_lockfile(repo_id, "cp-uv", ecosystem="uv")
+    assert rec["status"] == "GENERATED", rec
+    assert rec["dependency_changes"]["changed"] == [{"name": "local-pkg", "from": "1.0.0", "to": "1.1.0"}]
+    assert rec["lockfile_patch_sha256"]
+    # The original lockfile is never modified by regeneration.
+    assert (repo_dir / "uv.lock").read_text(encoding="utf-8") == original_lock
