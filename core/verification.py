@@ -606,7 +606,7 @@ def _finish_run(run_id: str, outcome: dict[str, Any], db_path: str | Path | None
             raise KeyError("Verification run not found")
         # Idempotency guard: a terminal run is never overwritten by a late
         # or duplicate worker completion.
-        if run.status in {"PASSED", "FAILED", "TIMED_OUT", "BLOCKED", "ERROR"} and run.completed_at is not None:
+        if run.status in {"PASSED", "FAILED", "TIMED_OUT", "BLOCKED", "ERROR", "CANCELLED"} and run.completed_at is not None:
             return _run_dict(run)
         run.status = outcome.get("status") or "ERROR"
         run.runner_kind = outcome.get("runner_kind") or "not_run"
@@ -642,6 +642,30 @@ def _finish_run(run_id: str, outcome: dict[str, Any], db_path: str | Path | None
     except Exception:
         pass
     return data
+
+
+def cancel_verification(repository_id: str, run_id: str, db_path: str | Path | None = None) -> dict[str, Any] | None:
+    """Cancel a QUEUED run. RUNNING runs cannot be cancelled in place (they
+    hold a lease); they are bounded by the execution timeout and lease
+    recovery, so cancellation is refused with guidance instead of pretending
+    to stop an executing subprocess."""
+    with db_session(db_path) as session:
+        rec = session.get(VerificationRun, run_id)
+        if not rec or rec.repository_id != repository_id:
+            return None
+        if rec.status == "QUEUED":
+            rec.status = "CANCELLED"
+            rec.completed_at = _now()
+            rec.error_detail = "Cancelled by maintainer before execution."
+            session.flush()
+            return _run_dict(rec)
+        if rec.status == "RUNNING":
+            raise VerificationCancelError(f"Run is executing under a lease and cannot be cancelled in place; it will stop at its timeout ({get_settings().verification_timeout_seconds}s) or be recovered if the worker dies.")
+        return _run_dict(rec)
+
+
+class VerificationCancelError(RuntimeError):
+    pass
 
 
 def list_verifications(

@@ -1,4 +1,5 @@
 import hashlib
+import threading
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -15,7 +16,9 @@ def _auth(client, email="vq@example.com", password="password123"):
 
 
 def _setup(c, headers, tmp_path):
-    repo_dir = tmp_path / "repo"
+    import uuid
+
+    repo_dir = tmp_path / f"repo-{uuid.uuid4().hex[:8]}"
     repo_dir.mkdir()
     (repo_dir / "app.py").write_text("x = 1\n", encoding="utf-8")
     (repo_dir / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
@@ -197,3 +200,163 @@ def test_worker_health_endpoint(tmp_path):
     data = r.json()
     assert "worker_id" in data and "alive" in data
     assert data["queued_default"] is True
+
+
+def _queued_run(c, headers, tmp_path):
+    repo_id, _repo_dir = _setup(c, headers, tmp_path)
+    run = c.post(
+        f"/api/repositories/{repo_id}/candidate-patches/cp-vq/verifications",
+        json={"check_name": "python_compile", "mode": "patched"}, headers=headers,
+    ).json()
+    return repo_id, run
+
+
+def test_cancel_queued_run_and_refuse_running(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-cancel@example.com")
+    repo_id, run = _queued_run(c, headers, tmp_path)
+
+    r = c.post(f"/api/repositories/{repo_id}/verifications/{run['id']}/cancel", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "CANCELLED"
+    # Cancelled runs are never claimed.
+    from core.verification import claim_next_verification
+    assert claim_next_verification("worker-x") is None
+
+    # A claimed (RUNNING) run cannot be cancelled in place.
+    run2 = c.post(
+        f"/api/repositories/{repo_id}/candidate-patches/cp-vq/verifications",
+        json={"check_name": "python_compile", "mode": "patched"}, headers=headers,
+    ).json()
+    claimed = claim_next_verification("worker-run")
+    assert claimed is not None and claimed["id"] == run2["id"]
+    r = c.post(f"/api/repositories/{repo_id}/verifications/{run2['id']}/cancel", headers=headers)
+    assert r.status_code == 409
+    assert "lease" in r.json()["detail"].lower() or "timeout" in r.json()["detail"].lower()
+
+
+def test_cancel_owner_scope_and_not_found(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-cancel-owner@example.com")
+    repo_id, run = _queued_run(c, headers, tmp_path)
+    other, _ = _auth(c, email="vq-cancel-other@example.com")
+    assert c.post(f"/api/repositories/{repo_id}/verifications/{run['id']}/cancel", headers=other).status_code == 404
+    assert c.post(f"/api/repositories/{repo_id}/verifications/ver-missing/cancel", headers=headers).status_code == 404
+
+
+def test_concurrent_workers_claim_single_job(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-concurrent@example.com")
+    repo_id, run = _queued_run(c, headers, tmp_path)
+
+    from core.verification_worker import VerificationWorker
+
+    results = {}
+
+    def execute(worker):
+        results[worker.worker_id] = worker.run_once()
+
+    workers = [VerificationWorker(), VerificationWorker()]
+    threads = [threading.Thread(target=execute, args=(w,)) for w in workers]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    assert sorted(results.values()) == [False, True]
+    final = c.get(f"/api/repositories/{repo_id}/verifications/{run['id']}", headers=headers).json()
+    assert final["status"] == "PASSED"
+    winners = [wid for wid, won in results.items() if won]
+    assert final["worker_id"] == winners[0]
+
+
+def test_worker_restart_recovers_claimed_run(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-restart@example.com")
+    repo_id, run = _queued_run(c, headers, tmp_path)
+
+    from core.db import db_session
+    from core.models import VerificationRun
+    from core.verification import claim_next_verification, recover_stale_verifications
+    from core.verification_worker import VerificationWorker
+
+    claimed = claim_next_verification("worker-crashed-before-restart")
+    assert claimed is not None
+    with db_session() as session:
+        rec = session.get(VerificationRun, run["id"])
+        rec.lease_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    assert recover_stale_verifications() == 1
+    restarted = VerificationWorker()
+    assert restarted.run_once() is True
+    final = c.get(f"/api/repositories/{repo_id}/verifications/{run['id']}", headers=headers).json()
+    assert final["status"] == "PASSED"
+    assert final["attempt_count"] == 2
+
+
+def test_resource_exhaustion_blocks(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    import core.verification as v
+
+    monkeypatch.setattr(v, "MAX_COPY_FILES", 1)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-resource@example.com")
+    repo_id, repo_dir = _setup(c, headers, tmp_path)
+    (repo_dir / "extra1.py").write_text("a=1\n", encoding="utf-8")
+    (repo_dir / "extra2.py").write_text("b=2\n", encoding="utf-8")
+    resp = c.post(f"/api/repositories/{repo_id}/candidate-patches/cp-vq/verifications", json={"check_name": "python_compile", "mode": "patched"}, headers=headers)
+    run = c.get(f"/api/repositories/{repo_id}/verifications/{resp.json()['id']}", headers=headers).json()
+    from core.verification_worker import get_verification_worker
+    get_verification_worker().drain(max_jobs=1)
+    run = c.get(f"/api/repositories/{repo_id}/verifications/{resp.json()['id']}", headers=headers).json()
+    assert run["status"] == "BLOCKED"
+    assert "limit" in run["error_detail"]
+
+
+def test_lease_renewal_only_by_owner(tmp_path, monkeypatch):
+    _local_backend(monkeypatch)
+    c = TestClient(app)
+    headers, _ = _auth(c, email="vq-heartbeat@example.com")
+    _repo_id, _run = _queued_run(c, headers, tmp_path)
+
+    from core.db import db_session
+    from core.models import VerificationRun
+    from core.verification import claim_next_verification, heartbeat_verification
+
+    claimed = claim_next_verification("worker-hb")
+    assert claimed is not None
+    with db_session() as session:
+        first_lease = session.get(VerificationRun, claimed["id"]).lease_expires_at
+    assert heartbeat_verification(claimed["id"], "worker-hb") is True
+    with db_session() as session:
+        renewed_lease = session.get(VerificationRun, claimed["id"]).lease_expires_at
+    assert renewed_lease >= first_lease
+    assert heartbeat_verification(claimed["id"], "worker-other") is False
+
+
+def test_worker_loop_survives_database_interruption(monkeypatch):
+    import core.verification_worker as vw
+
+    calls = {"n": 0}
+
+    def flaky_claim(worker_id, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("database is locked")
+        return None
+
+    monkeypatch.setattr(vw, "claim_next_verification", flaky_claim)
+    monkeypatch.setattr(vw, "recover_stale_verifications", lambda **kwargs: 0)
+    worker = vw.VerificationWorker()
+    worker.start()
+    try:
+        import time
+        deadline = time.time() + 15
+        while calls["n"] < 2 and time.time() < deadline:
+            time.sleep(0.2)
+    finally:
+        worker.stop()
+    assert calls["n"] >= 2
+    assert worker.health()["stopped"] is True

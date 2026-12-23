@@ -554,3 +554,16 @@
 - BLOCKED: PostgreSQL re-validation of migrations 0012-0016 - Docker daemon became unavailable mid-session (was available earlier: Docker verification backend live-validated in P1). SQLite Alembic upgrade/downgrade covers the full 0012-0016 chain; PG was validated through 0011 previously.
 - Known limitations: see docs/KNOWN_LIMITATIONS.md; live GitHub/paid-AI pending credentials/authorization.
 - Next step: final report; maintainer review of PR #5.
+
+## 2026-12-23 - 0.7 Milestone 1: complete verification worker isolation
+
+- Date: 2026-12-23
+- Checkpoint verified: HEAD dfa76ae, clean tree, PR #5 OPEN/unmerged, CI 51324075801 green at HEAD, main 3300cbd. Docker daemon unavailable at start; Ollama 0.40.25 present.
+- Implemented features:
+  - Cancellation: POST /api/repositories/{repo}/verifications/{id}/cancel (owner-scoped) -> QUEUED becomes CANCELLED (audited); RUNNING refused with 409 guidance (lease-held, bounded by timeout/recovery); CANCELLED added to terminal idempotency set.
+  - scripts/verification_worker.py is now verification-only (no scan/webhook workers) and documents the trust boundary; docs/VERIFICATION_WORKER_ARCHITECTURE.md added.
+  - Tests extended (tests/test_verification_queue.py, 13 passed): API submission without worker, worker execution, lease renewal by owner only, worker crash + lease recovery + restart, duplicate execution/completion, cancellation (queued/refused running), concurrent workers exactly one winner, resource exhaustion BLOCKED, database interruption loop resilience.
+- Tests executed: test_verification_queue (13 passed); compileall.
+- Test results: green.
+- Known limitations: one claim per worker thread; SQLite writer serialization; Docker boundary re-validation pending daemon availability.
+- Next step: Milestone 2 secure authentication transport (httpOnly cookie + CSRF).

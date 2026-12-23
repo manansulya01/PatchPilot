@@ -48,7 +48,7 @@ from core.github_workspace import materialize_repo
 from core.investigations import compare_investigations, create_investigation, get_investigation, list_investigations
 from core.repair_plans import create_repair_plan, get_repair_plan, list_repair_plans
 from core.patches import CandidatePatchError, discard_candidate_patch, generate_candidate_patch, get_candidate_patch, list_candidate_patches
-from core.verification import create_and_run_verification, drain_verifications, enqueue_verification, get_verification, list_verifications
+from core.verification import VerificationCancelError, cancel_verification, create_and_run_verification, drain_verifications, enqueue_verification, get_verification, list_verifications
 from core.pull_requests import PullRequestGateError, create_pull_request, get_pull_request, list_approvals, list_pull_requests, record_approval
 from core.lockfiles import LockfileError, decide_lockfile_regeneration, get_lockfile_regeneration, list_lockfile_regenerations, regenerate_lockfile
 from core.ci_monitoring import attach_logs_to_failure, get_ci_failure, list_ci_failures, regression_history
@@ -1243,6 +1243,21 @@ def verification_get(repo_id: str, run_id: str, user: dict = Depends(get_current
     run = get_verification(repo_id, run_id)
     if not run:
         raise HTTPException(404, "Verification run not found.")
+    return run
+
+
+@app.post("/api/repositories/{repo_id}/verifications/{run_id}/cancel", tags=["verification"])
+def verification_cancel(repo_id: str, run_id: str, request: Request, user: dict = Depends(get_current_user)):
+    repo = get_repository(repo_id, owner_id=user["id"])
+    if not repo:
+        raise HTTPException(404, "Repository not found.")
+    try:
+        run = cancel_verification(repo_id, run_id)
+    except VerificationCancelError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if not run:
+        raise HTTPException(404, "Verification run not found.")
+    record_audit_event("verification.cancelled", "verification_run", run_id, actor_user_id=user["id"], ip_address=_client_ip(request), detail={"repository_id": repo_id, "status": run["status"]})
     return run
 
 
