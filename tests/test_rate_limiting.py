@@ -28,12 +28,15 @@ def _backend(monkeypatch, backend):
 def test_database_backend_enforces(monkeypatch):
     restore = _backend(monkeypatch, "database")
     try:
-        from core.rate_limit import RateLimitExceeded, check_limit
+        import core.rate_limit as rl
 
+        # Freeze the fixed window so a minute boundary cannot reset the count
+        # mid-test; enforcement itself is unchanged.
+        monkeypatch.setattr(rl.time, "time", lambda: 1_800_000_030.0)
         for _ in range(3):
-            assert check_limit("unit:db", 60, 3)["allowed"] is True
-        with pytest.raises(RateLimitExceeded) as excinfo:
-            check_limit("unit:db", 60, 3)
+            assert rl.check_limit("unit:db", 60, 3)["allowed"] is True
+        with pytest.raises(rl.RateLimitExceeded) as excinfo:
+            rl.check_limit("unit:db", 60, 3)
         assert excinfo.value.retry_after_seconds >= 1
         assert excinfo.value.limit == 3
     finally:

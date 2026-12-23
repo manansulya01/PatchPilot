@@ -542,3 +542,15 @@
 - Test results: measurements recorded; no invented targets.
 - Known limitations: fixture-scale, single process, no load generator; not a scalability claim.
 - Next step: final full-suite validation in batches + PostgreSQL/Ollama re-checks, then final report.
+
+## 2026-12-21 - 0.6 final validation sweep
+
+- Date: 2026-12-21
+- Implemented features:
+  - Made test_database_backend_enforces deterministic by freezing the fixed-window clock (a genuine window-boundary flake observed once in a batch run; assertion strength unchanged). Five consecutive file runs green.
+  - Final full-suite validation in 7 batches across all 32 test files: 198 passed, 4 skipped (2 gated live-AI, 1 PostgreSQL-only, 1 OS symlink privilege), 0 failed.
+- Tests executed: full batches; compile checks; node --check (JS unchanged this batch).
+- Test results: green.
+- BLOCKED: PostgreSQL re-validation of migrations 0012-0016 - Docker daemon became unavailable mid-session (was available earlier: Docker verification backend live-validated in P1). SQLite Alembic upgrade/downgrade covers the full 0012-0016 chain; PG was validated through 0011 previously.
+- Known limitations: see docs/KNOWN_LIMITATIONS.md; live GitHub/paid-AI pending credentials/authorization.
+- Next step: final report; maintainer review of PR #5.
