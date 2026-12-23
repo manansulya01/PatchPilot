@@ -567,3 +567,17 @@
 - Test results: green.
 - Known limitations: one claim per worker thread; SQLite writer serialization; Docker boundary re-validation pending daemon availability.
 - Next step: Milestone 2 secure authentication transport (httpOnly cookie + CSRF).
+
+## 2026-12-23 - 0.7 Milestone 2: secure authentication transport (httpOnly cookie + CSRF)
+
+- Date: 2026-12-23
+- Implemented features:
+  - Login/register set httpOnly SameSite=Strict session cookie (+ Secure on HTTPS/X-Forwarded-Proto) and a readable double-submit CSRF cookie; get_current_user accepts Bearer (API clients, CSRF-exempt) or cookie.
+  - CSRF middleware: cookie-authenticated state-changing requests require X-CSRF-Token matching patchpilot_csrf (constant-time); login/register/oauth callback/webhook exempt. 403 typed error.
+  - Logout/logout-all clear cookies and revoke server-side. SPA drops localStorage entirely (legacy token removed on load; bearer API compatibility preserved).
+  - docs/AUTHENTICATION_SECURITY.md (transport, lifecycle, migration path, deployment, residuals).
+  - Tests: tests/test_auth_transport.py (7 passed) + auth-related regressions; deterministic clock freeze added to fixed-window endpoint tests after observing a boundary flake (assertions unchanged).
+- Tests executed: test_auth_transport (7), app/ai_config/security/milestone4/rate_limiting (25 passed), node --check, compileall.
+- Test results: green.
+- Known limitations: cross-origin SPA mode unsupported without SameSite=None redesign; XSS remains the CSRF/XSS residual (strict CSP).
+- Next step: Milestone 4 PostgreSQL revalidation (Docker retry), Milestone 7 CI intelligence tests, Milestone 8 security docs 0.7, pilot/ops docs, final validation.

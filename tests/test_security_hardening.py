@@ -33,6 +33,11 @@ def test_oversized_request_body_rejected(monkeypatch):
 
 
 def test_registration_rate_limit(monkeypatch):
+    import core.rate_limit as _rl
+    # Freeze the fixed window so a boundary cannot reset counters mid-test
+    # (window rollover itself is covered by test_window_rollover_allows_again).
+    monkeypatch.setattr(_rl.time, "time", lambda: 1_800_000_030.0)
+
     from core.config import reset_settings_cache
     from core.store import reset_login_rate_limits_for_tests
 

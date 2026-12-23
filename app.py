@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -138,6 +139,11 @@ def _error_payload(code: str, message: str, *, details: Any = None, request_id: 
 @app.middleware("http")
 async def _security_and_request_id(request: Request, call_next):
     request.state.request_id = _request_id(request)
+    if _csrf_violation(request):
+        return JSONResponse(
+            status_code=403,
+            content=_error_payload("csrf_failed", "CSRF validation failed for cookie-authenticated request. Send X-CSRF-Token matching the patchpilot_csrf cookie.", request_id=request.state.request_id),
+        )
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
@@ -294,6 +300,68 @@ def _bearer_token(request: Request) -> str | None:
     return None
 
 
+SESSION_COOKIE = "patchpilot_session"
+CSRF_COOKIE = "patchpilot_csrf"
+CSRF_HEADER = "x-csrf-token"
+
+
+def _cookie_token(request: Request) -> str | None:
+    return request.cookies.get(SESSION_COOKIE)
+
+
+def _is_https_request(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+def _set_auth_cookies(response: Any, token: str, *, request: Request, max_age_seconds: int) -> None:
+    """Set the httpOnly session cookie plus a readable CSRF double-submit cookie."""
+    secure = _is_https_request(request) or get_settings().secure_cookies
+    response.set_cookie(
+        SESSION_COOKIE, token,
+        max_age=max_age_seconds, httponly=True, samesite="strict",
+        secure=bool(secure), path="/",
+    )
+    csrf_token = secrets.token_urlsafe(24)
+    response.set_cookie(
+        CSRF_COOKIE, csrf_token,
+        max_age=max_age_seconds, httponly=False, samesite="strict",
+        secure=bool(secure), path="/",
+    )
+
+
+def _clear_auth_cookies(response: Any) -> None:
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(CSRF_COOKIE, path="/")
+
+
+_CSRF_EXEMPT_PATHS = {
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/github/oauth/callback",
+    "/api/webhooks/github",
+}
+
+
+def _csrf_violation(request: Request) -> bool:
+    """Double-submit CSRF check for cookie-authenticated state changes.
+
+    Bearer-token requests are not cookie-authenticated and are exempt (they
+    are not vulnerable to CSRF). Login/register/webhook endpoints are exempt
+    because they either precede a session or use their own HMAC auth.
+    """
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return False
+    if request.url.path in _CSRF_EXEMPT_PATHS:
+        return False
+    if _bearer_token(request):
+        return False
+    if not _cookie_token(request):
+        return False
+    cookie_csrf = request.cookies.get(CSRF_COOKIE) or ""
+    header_csrf = request.headers.get(CSRF_HEADER) or ""
+    return not (cookie_csrf and header_csrf and secrets.compare_digest(cookie_csrf, header_csrf))
+
+
 def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
@@ -308,7 +376,7 @@ def _enforce_rate_limit(key: str, limit: int, window_seconds: int = 60, message:
 
 
 def get_current_user(request: Request) -> dict:
-    token = _bearer_token(request)
+    token = _bearer_token(request) or _cookie_token(request)
     user = get_user_by_token(token) if token else None
     if not user:
         raise HTTPException(401, "Authentication required.")
@@ -700,7 +768,7 @@ def metrics(user: dict = Depends(get_current_user)):
 
 
 @app.post("/api/auth/register", status_code=201, tags=["auth"])
-def auth_register(req: RegisterRequest, request: Request):
+def auth_register(req: RegisterRequest, request: Request, response: Response):
     settings = get_settings()
     ip = _client_ip(request) or "unknown"
     try:
@@ -731,12 +799,13 @@ def auth_register(req: RegisterRequest, request: Request):
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     token_data = create_auth_session(user["id"])
+    _set_auth_cookies(response, token_data["token"], request=request, max_age_seconds=int(get_settings().auth_session_ttl_hours * 3600))
     record_audit_event("auth.register", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"role": role})
     return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
 
 
 @app.post("/api/auth/login", tags=["auth"])
-def auth_login(req: LoginRequest, request: Request):
+def auth_login(req: LoginRequest, request: Request, response: Response):
     ip = _client_ip(request) or "unknown"
     rate_key = f"{ip}:{req.email.strip().lower()}"
     try:
@@ -750,22 +819,25 @@ def auth_login(req: LoginRequest, request: Request):
         raise HTTPException(401, "Invalid email or password.")
     clear_login_rate_limit(rate_key)
     token_data = create_auth_session(user["id"])
+    _set_auth_cookies(response, token_data["token"], request=request, max_age_seconds=int(get_settings().auth_session_ttl_hours * 3600))
     record_audit_event("auth.login", "user", user["id"], actor_user_id=user["id"], ip_address=ip)
     return {"user": user, "token": token_data["token"], "expires_at": token_data["expires_at"]}
 
 
 @app.post("/api/auth/logout", tags=["auth"])
-def auth_logout(request: Request, user: dict = Depends(get_current_user)):
-    token = _bearer_token(request)
+def auth_logout(request: Request, response: Response, user: dict = Depends(get_current_user)):
+    token = _bearer_token(request) or _cookie_token(request)
     if token:
         revoke_token(token)
+    _clear_auth_cookies(response)
     record_audit_event("auth.logout", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request))
     return {"ok": True}
 
 
 @app.post("/api/auth/logout-all", tags=["auth"])
-def auth_logout_all(request: Request, user: dict = Depends(get_current_user)):
+def auth_logout_all(request: Request, response: Response, user: dict = Depends(get_current_user)):
     count = revoke_user_sessions(user["id"])
+    _clear_auth_cookies(response)
     record_audit_event("auth.logout_all", "user", user["id"], actor_user_id=user["id"], ip_address=_client_ip(request), detail={"revoked_sessions": count})
     return {"ok": True, "revoked_sessions": count}
 

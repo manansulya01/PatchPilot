@@ -10,8 +10,21 @@ let currentRepoId = null;
 let currentRepo = null;
 let currentFindingKey = null;
 let currentPatchId = null;
-let authToken = localStorage.getItem("patchpilot_token") || "";
 let authUser = null;
+// Authentication now travels in an httpOnly session cookie. A legacy bearer
+// token from localStorage is deliberately no longer read (migration: sign in
+// again; old tokens expire or can be revoked with logout-all).
+try { localStorage.removeItem("patchpilot_token"); } catch {}
+
+function readCookie(name) {
+  const prefix = name + "=";
+  const parts = String(document.cookie || "").split(";");
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) return decodeURIComponent(trimmed.slice(prefix.length));
+  }
+  return "";
+}
 
 function toast(message, isError = false) {
   const node = $("toast");
@@ -29,14 +42,18 @@ function fmtDate(value) {
   try { return new Date(value).toLocaleString(); } catch { return String(value); }
 }
 async function api(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
   const headers = {"Content-Type": "application/json", ...(options.headers || {})};
-  if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
-  const res = await fetch(path, {headers, ...options});
+  if (method !== "GET" && method !== "HEAD") {
+    const csrf = readCookie("patchpilot_csrf");
+    if (csrf) headers["X-CSRF-Token"] = csrf;
+  }
+  const res = await fetch(path, {credentials: "same-origin", headers, ...options});
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = {raw: text}; }
   if (res.status === 401 && !path.startsWith("/api/auth/")) {
-    authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+    authUser = null;
     showAuthGate();
   }
   if (!res.ok) throw new Error((data && (data.detail || data.message)) || `Request failed (${res.status})`);
@@ -52,7 +69,6 @@ function hideAuthGate() {
   if (gate) gate.classList.add("hidden");
 }
 async function refreshAuth() {
-  if (!authToken) { showAuthGate(); return false; }
   try {
     const data = await api("/api/auth/me");
     authUser = data.user;
@@ -61,7 +77,7 @@ async function refreshAuth() {
     if (el) el.textContent = authUser.email;
     return true;
   } catch {
-    authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+    authUser = null;
     showAuthGate();
     return false;
   }
@@ -75,8 +91,7 @@ async function handleAuthSubmit(event) {
   msg.textContent = ""; msg.classList.remove("error");
   try {
     const data = await api(`/api/auth/${mode}`, {method:"POST", body: JSON.stringify({email, password})});
-    authToken = data.token; authUser = data.user;
-    localStorage.setItem("patchpilot_token", authToken);
+    authUser = data.user;
     hideAuthGate();
     const el = $("auth-user-label"); if (el) el.textContent = authUser.email;
     toast(mode === "register" ? "Account created." : "Signed in.");
@@ -85,7 +100,7 @@ async function handleAuthSubmit(event) {
 }
 async function logout() {
   try { await api("/api/auth/logout", {method:"POST"}); } catch {}
-  authToken = ""; authUser = null; localStorage.removeItem("patchpilot_token");
+  authUser = null;
   showAuthGate();
 }
 
@@ -671,7 +686,7 @@ async function refreshConfig() {
     const note = $("mode-note");
     if (note) note.textContent = data.provider && data.provider.provider ? `Provider: ${data.provider.label || data.provider.provider}` : note.textContent;
   } catch (_) {
-    if (!authToken) { $("connection-title").textContent = "Sign in required"; $("connection-subtitle").textContent = "Model settings unlock after sign-in"; }
+    if (!authUser) { $("connection-title").textContent = "Sign in required"; $("connection-subtitle").textContent = "Model settings unlock after sign-in"; }
     else { $("connection-title").textContent = "Server unavailable"; $("connection-subtitle").textContent = "Check the local backend"; }
   }
 }
@@ -709,7 +724,7 @@ async function runAnalysis() {
   const mode = $("mode").value;
   if (description.length < 5) { toast("Add a more detailed bug report first.", true); $("bug-description").focus(); return; }
   if (!code.trim()) { toast("Add the relevant source code first.", true); $("source-code").focus(); return; }
-  if (!authToken) { showAuthGate(); toast("Sign in to use the debug workspace and model settings.", true); return; }
+  if (!authUser) { showAuthGate(); toast("Sign in to use the debug workspace and model settings.", true); return; }
   $("analyze").disabled = true; $("analyze").innerHTML = '<span class="loader-small"></span> Analyzing…';
   setStatus("ANALYZING"); showResultView("loading");
   $("loading-caption").textContent = mode === "live" ? "Requesting analysis from your configured model" : "Preparing clearly labeled illustrative output";

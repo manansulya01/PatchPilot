@@ -88,6 +88,11 @@ def test_logout_all_revokes_sessions():
 
 
 def test_login_rate_limit(monkeypatch):
+    import core.rate_limit as _rl
+    # Freeze the fixed window so a boundary cannot reset counters mid-test
+    # (window rollover itself is covered by test_window_rollover_allows_again).
+    monkeypatch.setattr(_rl.time, "time", lambda: 1_800_000_030.0)
+
     monkeypatch.setenv("PATCHPILOT_LOGIN_RATE_MAX_ATTEMPTS", "3")
     monkeypatch.setenv("PATCHPILOT_LOGIN_RATE_WINDOW_SECONDS", "300")
     from core.config import reset_settings_cache

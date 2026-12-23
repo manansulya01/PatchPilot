@@ -182,6 +182,11 @@ def test_active_verification_cap_returns_429(tmp_path):
 
 
 def test_webhook_rate_limit(monkeypatch):
+    import core.rate_limit as _rl
+    # Freeze the fixed window so a boundary cannot reset counters mid-test
+    # (window rollover itself is covered by test_window_rollover_allows_again).
+    monkeypatch.setattr(_rl.time, "time", lambda: 1_800_000_030.0)
+
     import hashlib
     import hmac
     import json
@@ -209,6 +214,11 @@ def test_webhook_rate_limit(monkeypatch):
 
 
 def test_analyze_per_user_limit(monkeypatch):
+    import core.rate_limit as _rl
+    # Freeze the fixed window so a boundary cannot reset counters mid-test
+    # (window rollover itself is covered by test_window_rollover_allows_again).
+    monkeypatch.setattr(_rl.time, "time", lambda: 1_800_000_030.0)
+
     from types import SimpleNamespace
 
     from core.config import reset_settings_cache
