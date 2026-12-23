@@ -519,3 +519,15 @@
 - Test results: green.
 - Known limitations: live GitHub log fetch/webhook delivery pending credentials (MOCK-VALIDATED); correlation is a heuristic lead only.
 - Next step: Milestone 7 pilot readiness docs/fixtures; Milestone 8 security reassessment docs; Milestone 9 performance; Milestone 10 UX audit; final full validation.
+
+## 2026-12-21 - 0.6 Milestones 7-8: pilot readiness + security reassessment docs
+
+- Date: 2026-12-21
+- Implemented features:
+  - scripts/create_pilot_repository.py (disposable pilot fixture repo with outdated pin + failing regression test; refuses overwrites) and docs/PILOT_READINESS.md (onboarding, deployment/security checklists, runbook, incident response, feedback process, honest evaluation status).
+  - docs/SECURITY_REVIEW_0_6.md, docs/THREAT_MODEL_0_6.md, docs/SECURITY_VALIDATION_0_6.md: full reassessment incl. localStorage token investigation (httpOnly+CSRF migration evaluated and DEFERRED with rationale), pip check clean, per-area evidence table.
+  - UX control audit script check: every element ID referenced by app.js exists in index.html (167 referenced, 0 missing); unreferenced IDs are section anchors/ARIA labels only.
+- Tests executed: ux id audit (0 missing), pip check (clean); pytest evidence referenced from this cycle's suites.
+- Test results: no broken controls; no broken requirements.
+- Known limitations: no penetration test; localStorage residual deferred; pilot not yet run with real partners.
+- Next step: Milestone 9 performance measurements; final full-suite validation + report.
